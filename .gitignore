@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.DS_Store
+.re-ssh-util/
+analysis/
+report/
+# Only the self-contained MCP bundle is committed; other build output stays local.
+dist/*
+!dist/server.js

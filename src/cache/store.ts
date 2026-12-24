@@ -1,0 +1,388 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+/**
+ * Workspace layout (relative to the data root, default: current working
+ * directory):
+ *
+ *   src/    downloaded originals + their .i64 databases + decompressed copies
+ *   analysis/   agent-managed intermediate analysis artifacts (categorized)
+ *   report/     agent-managed current findings (no dates/timestamps)
+ *   .re-ssh-util/      internal state: index, per-artifact metadata, partial
+ *                      downloads, sockets, scratch — not user-facing
+ *
+ * Originals are placed at src/<name>; the same content from another origin
+ * dedupes onto the same file, and a different file with a colliding name
+ * lands at src/<name>.<sha8>.
+ */
+
+export interface IndexEntry {
+  src_path: string;
+  sha256: string;
+  size: number;
+  mtime: number;
+  fetched_at: string;
+}
+
+interface IndexFile {
+  version: 2;
+  entries: Record<string, Record<string, IndexEntry>>;
+  by_sha: Record<string, string[]>;
+  /** src/<name> -> sha256, derived from by_sha and rebuilt when absent. */
+  by_path?: Record<string, string>;
+}
+
+export type AnalysisState = 'fetched' | 'opened' | 'analyzed';
+
+export interface ArtifactMetadata {
+  sha256: string;
+  src_path: string;
+  size: number;
+  mtime: number;
+  fetched_at: string;
+  target: string;
+  remote_path: string;
+  file_name: string;
+  analysis_state: AnalysisState;
+  /** Set on a compressed artifact: where its decompressed copy lives. */
+  decompressed?: { sha256: string; file_name: string };
+  /** Set on a decompressed artifact: which compressed artifact produced it. */
+  derived_from?: { sha256: string; file_name: string };
+}
+
+const INTERNAL_DIR = '.re-ssh-util';
+
+export function defaultDataRoot(): string {
+  return process.env.RE_SSH_UTIL_DATA || process.cwd();
+}
+
+export class ArtifactStore {
+  readonly root: string;
+  readonly srcDir: string;
+  readonly analysisDir: string;
+  readonly reportDir: string;
+  readonly internals: string;
+  private readonly metaDir: string;
+  private readonly tmpDir: string;
+  private readonly indexPath: string;
+  private writeQueue: Promise<unknown> = Promise.resolve();
+  private metaQueue: Promise<unknown> = Promise.resolve();
+  private importQueue: Promise<unknown> = Promise.resolve();
+  /** Parsed index keyed by (mtime, size); invalidated on every write. */
+  private indexCache: { mtimeMs: number; size: number; idx: IndexFile } | null = null;
+  /** Memoized so repeated imports do not re-run mkdir + tmp sweeping. */
+  private initPromise: Promise<void> | null = null;
+
+  constructor(root?: string) {
+    this.root = root ?? defaultDataRoot();
+    this.srcDir = path.join(this.root, 'src');
+    this.analysisDir = path.join(this.root, 'analysis');
+    this.reportDir = path.join(this.root, 'report');
+    this.internals = path.join(this.root, INTERNAL_DIR);
+    this.metaDir = path.join(this.internals, 'meta');
+    this.tmpDir = path.join(this.internals, 'tmp');
+    this.indexPath = path.join(this.internals, 'index.json');
+  }
+
+  async init(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        await fs.mkdir(this.srcDir, { recursive: true });
+        await fs.mkdir(this.metaDir, { recursive: true });
+        await fs.mkdir(this.tmpDir, { recursive: true });
+        await this.sweepStaleTmp().catch(() => {});
+      })().catch((err: unknown) => {
+        // Retry on the next call instead of caching a transient failure.
+        this.initPromise = null;
+        throw err;
+      });
+    }
+    return this.initPromise;
+  }
+
+  /** Where the ssh ControlMaster sockets live. */
+  get socketsDir(): string {
+    return path.join(this.internals, 'sockets');
+  }
+
+  private async sweepStaleTmp(maxAgeMs = 24 * 3600 * 1000): Promise<void> {
+    const entries = await fs.readdir(this.tmpDir, { withFileTypes: true }).catch(() => []);
+    const now = Date.now();
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const dir = path.join(this.tmpDir, e.name);
+      const st = await fs.stat(dir).catch(() => null);
+      if (st && now - st.mtimeMs > maxAgeMs) {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  }
+
+  private emptyIndex(): IndexFile {
+    return { version: 2, entries: {}, by_sha: {}, by_path: {} };
+  }
+
+  private async readIndex(opts: { fresh?: boolean } = {}): Promise<IndexFile> {
+    let st: Awaited<ReturnType<typeof fs.stat>>;
+    try {
+      st = await fs.stat(this.indexPath);
+    } catch {
+      this.indexCache = null;
+      return this.emptyIndex();
+    }
+    if (!opts.fresh && this.indexCache) {
+      const cache = this.indexCache;
+      if (cache.mtimeMs === st.mtimeMs && cache.size === st.size) return cache.idx;
+    }
+    let raw: string;
+    try {
+      raw = await fs.readFile(this.indexPath, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        this.indexCache = null;
+        return this.emptyIndex();
+      }
+      throw err;
+    }
+    try {
+      const parsed = JSON.parse(raw) as IndexFile;
+      if (parsed && parsed.version === 2 && parsed.entries && parsed.by_sha) {
+        if (!parsed.by_path) parsed.by_path = byPathFrom(parsed.by_sha);
+        if (!opts.fresh) this.indexCache = { mtimeMs: st.mtimeMs, size: st.size, idx: parsed };
+        return parsed;
+      }
+      throw new Error('unexpected index shape');
+    } catch {
+      // A corrupt or unreadable index must not brick every future fetch;
+      // quarantine and rebuild.
+      const quarantine = `${this.indexPath}.corrupt-${randomUUID().slice(0, 8)}`;
+      await fs.rename(this.indexPath, quarantine).catch(() => {});
+      this.indexCache = null;
+      return this.emptyIndex();
+    }
+  }
+
+  private async writeIndex(mutate: (idx: IndexFile) => void | Promise<void>): Promise<void> {
+    const task = this.writeQueue.then(async () => {
+      const idx = await this.readIndex({ fresh: true });
+      await mutate(idx);
+      idx.by_path = byPathFrom(idx.by_sha);
+      const tmp = `${this.indexPath}.tmp-${randomUUID()}`;
+      await fs.writeFile(tmp, JSON.stringify(idx, null, 2) + '\n', 'utf8');
+      await fs.rename(tmp, this.indexPath);
+      this.indexCache = null;
+    });
+    this.writeQueue = task.catch(() => {});
+    await task;
+  }
+
+  async lookup(host: string, remotePath: string): Promise<IndexEntry | undefined> {
+    const idx = await this.readIndex();
+    return idx.entries[host]?.[remotePath];
+  }
+
+  /** Local path of the cached copy of `sha256`, when it still exists on disk. */
+  async hasArtifact(sha256: string): Promise<string | undefined> {
+    const idx = await this.readIndex();
+    for (const p of idx.by_sha[sha256] ?? []) {
+      try {
+        await fs.access(path.join(this.root, p));
+        return p;
+      } catch {
+        /* gone — keep looking */
+      }
+    }
+    return undefined;
+  }
+
+  async readMetadata(sha256: string): Promise<ArtifactMetadata | undefined> {
+    try {
+      const raw = await fs.readFile(path.join(this.metaDir, `${sha256}.json`), 'utf8');
+      return JSON.parse(raw) as ArtifactMetadata;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Metadata for an artifact by its absolute local path (reverse lookup). */
+  async metadataFor(localPath: string): Promise<ArtifactMetadata | undefined> {
+    const idx = await this.readIndex();
+    const rel = path.relative(this.root, localPath);
+    const sha = idx.by_path?.[rel];
+    return sha ? this.readMetadata(sha) : undefined;
+  }
+
+  async setAnalysisState(sha256: string, state: AnalysisState): Promise<void> {
+    await this.updateMetadata(sha256, (meta) => {
+      meta.analysis_state = state;
+    });
+  }
+
+  async setDecompressed(sha256: string, link: { sha256: string; file_name: string }): Promise<void> {
+    await this.updateMetadata(sha256, (meta) => {
+      meta.decompressed = link;
+    });
+  }
+
+  async setDerivedFrom(sha256: string, from: { sha256: string; file_name: string }): Promise<void> {
+    await this.updateMetadata(sha256, (meta) => {
+      meta.derived_from = from;
+    });
+  }
+
+  private async updateMetadata(sha256: string, mutate: (meta: ArtifactMetadata) => void): Promise<void> {
+    const task = this.metaQueue.then(async () => {
+      const meta = await this.readMetadata(sha256);
+      if (!meta) return;
+      mutate(meta);
+      const tmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
+      await fs.writeFile(tmp, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+      await fs.rename(tmp, path.join(this.metaDir, `${sha256}.json`));
+    });
+    this.metaQueue = task.catch(() => {});
+    await task;
+  }
+
+  /** A fresh scratch file under <internals>/tmp/ for intermediate work. */
+  async tmpFile(prefix: string): Promise<string> {
+    await fs.mkdir(this.tmpDir, { recursive: true });
+    return path.join(this.tmpDir, `${prefix}-${randomUUID()}`);
+  }
+
+  /** Stable directory for a resumable partial download of host+remotePath. */
+  partialDir(host: string, remotePath: string): string {
+    const key = randomKey(`${host}\0${remotePath}`);
+    return path.join(this.tmpDir, `partial-${key}`);
+  }
+
+  /**
+   * Choose the src/ path for a new artifact: reuse an existing copy of the
+   * same content only when it already carries this file name (src mirrors
+   * what was requested); a colliding different content takes
+   * src/<name>.<sha8>. Returns the workspace-relative path.
+   */
+  private async place(fileName: string, sha256: string): Promise<string> {
+    const idx = await this.readIndex();
+    for (const known of idx.by_sha[sha256] ?? []) {
+      if (path.basename(known) === fileName) {
+        try {
+          await fs.access(path.join(this.root, known));
+          return known;
+        } catch {
+          /* recorded copy is gone — keep looking */
+        }
+      }
+    }
+    let rel = `src/${fileName}`;
+    if (await exists(path.join(this.root, rel))) {
+      rel = `src/${fileName}.${sha256.slice(0, 8)}`;
+      let n = 2;
+      while (await exists(path.join(this.root, rel))) {
+        rel = `src/${fileName}.${sha256.slice(0, 8)}-${n++}`;
+      }
+    }
+    return rel;
+  }
+
+  async importFile(
+    tmpPath: string,
+    meta: {
+      sha256: string;
+      target: string;
+      remote_path: string;
+      size: number;
+      mtime: number;
+      fileName: string;
+    },
+    opts: { updateIndex?: boolean } = {},
+  ): Promise<{ localPath: string; metadata: ArtifactMetadata }> {
+    const task = this.importQueue.then(() => this.importFileUnlocked(tmpPath, meta, opts));
+    this.importQueue = task.catch(() => {});
+    return task;
+  }
+
+  private async importFileUnlocked(
+    tmpPath: string,
+    meta: {
+      sha256: string;
+      target: string;
+      remote_path: string;
+      size: number;
+      mtime: number;
+      fileName: string;
+    },
+    opts: { updateIndex?: boolean },
+  ): Promise<{ localPath: string; metadata: ArtifactMetadata }> {
+    await this.init();
+    const rel = await this.place(meta.fileName, meta.sha256);
+    const localPath = path.join(this.root, rel);
+    await fs.mkdir(path.dirname(localPath), { recursive: true });
+    try {
+      await fs.rename(tmpPath, localPath);
+    } catch {
+      await fs.copyFile(tmpPath, localPath);
+    }
+
+    const fetchedAt = new Date().toISOString();
+    const record: ArtifactMetadata = {
+      sha256: meta.sha256,
+      src_path: rel,
+      size: meta.size,
+      mtime: meta.mtime,
+      fetched_at: fetchedAt,
+      target: meta.target,
+      remote_path: meta.remote_path,
+      file_name: meta.fileName,
+      analysis_state: 'fetched',
+    };
+    const metaTask = this.metaQueue.then(async () => {
+      const metaTmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
+      await fs.writeFile(metaTmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
+      await fs.rename(metaTmp, path.join(this.metaDir, `${meta.sha256}.json`));
+    });
+    this.metaQueue = metaTask.catch(() => {});
+    await metaTask;
+
+    await this.writeIndex((idx) => {
+      const known = idx.by_sha[meta.sha256] ?? [];
+      if (!known.includes(rel)) known.push(rel);
+      idx.by_sha[meta.sha256] = known;
+      if (opts.updateIndex !== false) {
+        (idx.entries[meta.target] ??= {})[meta.remote_path] = {
+          src_path: rel,
+          sha256: meta.sha256,
+          size: meta.size,
+          mtime: meta.mtime,
+          fetched_at: fetchedAt,
+        };
+      }
+    });
+    return { localPath, metadata: record };
+  }
+}
+
+function exists(p: string): Promise<boolean> {
+  return fs
+    .access(p)
+    .then(() => true)
+    .catch(() => false);
+}
+
+function byPathFrom(bySha: Record<string, string[]>): Record<string, string> {
+  const byPath: Record<string, string> = {};
+  for (const [sha, paths] of Object.entries(bySha)) {
+    for (const p of paths) byPath[p] = sha;
+  }
+  return byPath;
+}
+
+function randomKey(s: string): string {
+  // Lightweight FNV-1a; only used for stable partial-dir naming.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}

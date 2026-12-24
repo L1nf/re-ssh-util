@@ -1,0 +1,33 @@
+{
+  "name": "re-ssh-util",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "re-ssh-util MCP server: SSH/SFTP remote file discovery, download, caching, binary dependency closure and symbol resolution",
+  "bin": {
+    "re-ssh-util": "bin/re-ssh-util.mjs"
+  },
+  "files": [
+    "bin",
+    "dist/server.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/L1nf/re-ssh-util.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "npm run typecheck && esbuild src/mcp/server.ts --bundle --platform=node --format=esm --outfile=dist/server.js --allow-overwrite --legal-comments=none",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.6.0",
+    "zod": "^3.23.8"
+  }
+}

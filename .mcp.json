@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "re-ssh-util": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/server.js"
+      ],
+      "timeoutMs": 120000
+    }
+  }
+}
