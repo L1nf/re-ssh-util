@@ -50,7 +50,7 @@ export function normalizeRemotePath(input: string): RemotePath | null {
 
 /**
  * Validate a `dest_dir` tool argument: a relative subdirectory under
- * <data root>/src/. Backslashes fold to "/", "." segments drop, and absolute
+ * <project_dir>/src/. Backslashes fold to "/", "." segments drop, and absolute
  * paths or ".." are rejected so nothing can land outside src/.
  */
 export function normalizeDestDir(input?: string): string | undefined {

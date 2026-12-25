@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+import { SshError } from '../util/errors.js';
 
 /**
- * Workspace layout (relative to the data root, default: current working
- * directory):
+ * Workspace layout inside the project directory (the required project_dir
+ * argument of every tool with local side effects):
  *
  *   src/    downloaded originals + decompressed copies; ssh_fetch dest_dir
  *           selects a subdirectory under src/
  *   .re-ssh-util/      internal state: index, per-artifact metadata, partial
- *                      downloads, sockets, scratch, audit.jsonl
+ *                      downloads, scratch, audit.jsonl
  *
  * Originals are placed at src/<name>; the same content from another origin
  * dedupes onto the same file, and a different file with a colliding name
@@ -59,12 +61,33 @@ interface ImportMeta {
 
 const INTERNAL_DIR = '.re-ssh-util';
 
-export function defaultDataRoot(): string {
-  return process.env.RE_SSH_UTIL_DATA || process.cwd();
+/**
+ * Validate the project_dir tool argument: absolute, existing directory, and
+ * neither the home directory nor a filesystem root. The server has no default
+ * for it on purpose, so nothing is ever written to a location the caller did
+ * not name.
+ */
+export async function resolveProjectDir(input: string): Promise<string> {
+  const invalid = (message: string) => new SshError('INVALID_INPUT', message);
+  if (typeof input !== 'string' || input.length === 0 || /[\0\n\r]/.test(input)) {
+    throw invalid(`project_dir must be a non-empty string: ${JSON.stringify(input)}`);
+  }
+  if (!path.isAbsolute(input)) {
+    throw invalid(`project_dir must be an absolute path: ${JSON.stringify(input)}`);
+  }
+  const dir = path.resolve(input);
+  if (dir === path.resolve(os.homedir()) || dir === path.parse(dir).root) {
+    throw invalid(`project_dir must be a project directory, not ${dir}`);
+  }
+  const stat = await fs.stat(dir).catch(() => null);
+  if (!stat) throw invalid(`project_dir does not exist: ${dir}`);
+  if (!stat.isDirectory()) {
+    throw invalid(`project_dir must be a directory: ${dir}`);
+  }
+  return dir;
 }
 
 export class ArtifactStore {
-  readonly root: string;
   readonly srcDir: string;
   readonly internals: string;
   readonly auditPath: string;
@@ -80,8 +103,7 @@ export class ArtifactStore {
   /** Memoized so repeated imports do not re-run mkdir + tmp sweeping. */
   private initPromise: Promise<void> | null = null;
 
-  constructor(root?: string) {
-    this.root = root ?? defaultDataRoot();
+  constructor(readonly root: string) {
     this.srcDir = path.join(this.root, 'src');
     this.internals = path.join(this.root, INTERNAL_DIR);
     this.auditPath = path.join(this.internals, 'audit.jsonl');
@@ -104,11 +126,6 @@ export class ArtifactStore {
       });
     }
     return this.initPromise;
-  }
-
-  /** Where the ssh ControlMaster sockets live. */
-  get socketsDir(): string {
-    return path.join(this.internals, 'sockets');
   }
 
   /**
@@ -235,7 +252,7 @@ export class ArtifactStore {
   async metadataFor(localPath: string): Promise<ArtifactMetadata | undefined> {
     const idx = await this.readIndex();
     const rel = path.relative(this.root, localPath);
-    const sha = idx.by_path?.[rel];
+    const sha = idx.by_path[rel];
     return sha ? this.readMetadata(sha) : undefined;
   }
 

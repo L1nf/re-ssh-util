@@ -1,6 +1,6 @@
 import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { ArtifactStore } from '../cache/store.js';
 import { SshError, assertHost, excerpt } from '../util/errors.js';
 import { normalizeRemotePath, type RemotePath } from '../util/paths.js';
 import { run, type RunResult } from '../util/run.js';
@@ -20,9 +20,10 @@ export function envInt(name: string, fallback: number, min: number, max: number)
 }
 
 /**
- * Shared transport + cache context for the query/fetch/deps modules: ssh/sftp
- * binaries, ControlMaster args, per-host OS cache, host allowlist and error
- * mapping. `SshClient` is a thin facade over this session.
+ * Shared transport context for the query/fetch/deps modules: ssh/sftp
+ * binaries, ControlMaster args, per-host OS and home-directory caches, host
+ * allowlist and error mapping. It holds no artifact storage; callers pass the
+ * project's ArtifactStore explicitly.
  */
 export class SshSession {
   readonly sshBin: string;
@@ -33,12 +34,10 @@ export class SshSession {
   readonly sftpParallel: number;
   readonly baseArgs: string[];
   readonly #osCache = new Map<string, Promise<'posix' | 'windows'>>();
+  readonly #homeCache = new Map<string, Promise<string>>();
   readonly #sftpLocks: KeyedSemaphores;
 
-  constructor(
-    readonly store: ArtifactStore,
-    opts: SshClientOptions = {},
-  ) {
+  constructor(opts: SshClientOptions = {}) {
     this.sshBin = opts.sshBin ?? process.env.RE_SSH_UTIL_SSH ?? 'ssh';
     this.sftpBin = opts.sftpBin ?? process.env.RE_SSH_UTIL_SFTP ?? 'sftp';
     this.connectTimeoutS =
@@ -61,18 +60,19 @@ export class SshSession {
     ];
     // Multiplex every ssh/sftp call onto one persistent connection per host;
     // without it, parallel candidate probing hits sshd MaxStartups throttling.
-    // ControlPath must stay under sun_path (104 bytes on macOS): a long data
-    // root skips multiplexing instead of writing sockets outside the data root.
+    // Sockets are runtime state, not project data: the OS temp dir keeps them
+    // out of the project and ControlPath under sun_path limits.
     if (process.env.RE_SSH_UTIL_NO_CONTROL !== '1') {
-      const controlDir = this.store.socketsDir;
-      if (controlDir.length + 48 <= 100) {
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
+      const socketsDir = path.join(os.tmpdir(), `re-ssh-util-${uid}`, 'sockets');
+      if (socketsDir.length + 48 <= 100) {
         try {
-          fsSync.mkdirSync(controlDir, { recursive: true });
+          fsSync.mkdirSync(socketsDir, { recursive: true });
           this.baseArgs.push(
             '-o',
             'ControlMaster=auto',
             '-o',
-            `ControlPath=${controlDir}/cm-%r@%h-%p`,
+            `ControlPath=${socketsDir}/cm-%r@%h-%p`,
             '-o',
             'ControlPersist=120s',
           );
@@ -100,10 +100,6 @@ export class SshSession {
     return process.env.RE_SSH_UTIL_NO_PUSH !== '1';
   }
 
-  audit(entry: Record<string, unknown>): Promise<void> {
-    return this.store.appendAudit(entry);
-  }
-
   /** Per-host remote OS: windows remotes run PowerShell instead of POSIX sh. */
   async detectOs(host: string): Promise<'posix' | 'windows'> {
     // Cache the promise, not the result: a caller resolving many paths at once
@@ -120,21 +116,42 @@ export class SshSession {
     // `uname -s` exists on every POSIX remote. On Windows OpenSSH it fails
     // (cmd has no uname), and `ver` runs via ||; PS-core default shells also
     // lack uname, so fall through to an explicit PowerShell probe.
-    let os: 'posix' | 'windows' = 'posix';
     const uname = await run(this.sshBin, [...this.baseArgs, host, 'uname -s'], {
       timeoutMs: this.cmdTimeoutMs(),
     });
     if (uname.code === 0 && /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|SunOS|AIX)/.test(uname.stdout.trim())) {
-      os = 'posix';
-    } else {
-      const echo = await run(
-        this.sshBin,
-        [...this.baseArgs, host, psCommand("'__ARRE_WIN__'")],
-        { timeoutMs: this.cmdTimeoutMs() },
-      );
-      os = echo.code === 0 && echo.stdout.includes('__ARRE_WIN__') ? 'windows' : 'posix';
+      return 'posix';
     }
-    return os;
+    const echo = await run(
+      this.sshBin,
+      [...this.baseArgs, host, psCommand("'__ARRE_WIN__'")],
+      { timeoutMs: this.cmdTimeoutMs() },
+    );
+    return echo.code === 0 && echo.stdout.includes('__ARRE_WIN__') ? 'windows' : 'posix';
+  }
+
+  /** Absolute home directory of the remote user (cached per host). */
+  remoteHome(host: string): Promise<string> {
+    let probe = this.#homeCache.get(host);
+    if (!probe) {
+      probe = this.probeHome(host);
+      this.#homeCache.set(host, probe);
+    }
+    return probe;
+  }
+
+  private async probeHome(host: string): Promise<string> {
+    const os = await this.detectOs(host);
+    const cmd =
+      os === 'windows' ? psCommand("'__ARRE_HOME__' + $HOME") : `printf '__ARRE_HOME__%s' "$HOME"`;
+    const res = await this.ssh(host, cmd, this.cmdTimeoutMs());
+    if (res.code !== 0) throw this.sshFailure(host, res, 'home');
+    const raw = res.stdout.match(/__ARRE_HOME__(.*)/)?.[1]?.trim();
+    const norm = raw ? normalizeRemotePath(raw) : null;
+    if (!norm) {
+      throw new SshError('REMOTE_ERROR', `Cannot determine the home directory on ${host}`, { host });
+    }
+    return norm.display;
   }
 
   /** Normalize + validate a remote path and branch it by remote OS. */
@@ -158,29 +175,12 @@ export class SshSession {
     return norm;
   }
 
-  /**
-   * Optional host allowlist: <cache root>/hosts.json (a string array, or
-   * {"allow": [...]}) wins; otherwise RE_SSH_UTIL_HOSTS (comma-separated);
-   * with neither, every host alias is allowed.
-   */
+  /** Optional host allowlist from RE_SSH_UTIL_HOSTS (comma-separated); unset means every alias is allowed. */
   allowedHosts(): string[] | null {
-    try {
-      const raw = fsSync.readFileSync(path.join(this.store.root, 'hosts.json'), 'utf8');
-      const parsed = JSON.parse(raw) as unknown;
-      const list = Array.isArray(parsed) ? parsed : (parsed as { allow?: unknown } | null)?.allow;
-      if (Array.isArray(list)) {
-        const hosts = list.filter((h): h is string => typeof h === 'string' && h.length > 0);
-        if (hosts.length > 0) return hosts;
-      }
-    } catch {
-      /* no or unreadable hosts.json */
-    }
     const envList = process.env.RE_SSH_UTIL_HOSTS;
-    if (envList) {
-      const hosts = envList.split(',').map((s) => s.trim()).filter(Boolean);
-      if (hosts.length > 0) return hosts;
-    }
-    return null;
+    if (!envList) return null;
+    const hosts = envList.split(',').map((s) => s.trim()).filter(Boolean);
+    return hosts.length > 0 ? hosts : null;
   }
 
   checkHost(host: string): void {
@@ -189,7 +189,7 @@ export class SshSession {
     if (list && !list.includes(host)) {
       throw new SshError(
         'HOST_NOT_ALLOWED',
-        `Host ${JSON.stringify(host)} is not in the allowlist (${this.store.root}/hosts.json or RE_SSH_UTIL_HOSTS)`,
+        `Host ${JSON.stringify(host)} is not in the allowlist (RE_SSH_UTIL_HOSTS)`,
         { allowed: list },
       );
     }

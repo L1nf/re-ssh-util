@@ -1,7 +1,7 @@
 # re-ssh-util
 
 通过 SSH/SFTP 在远程主机上执行命令、传输文件、发现并缓存二进制文件，供本地 REA / IDA 分析的 MCP server。
-提供 13 个 MCP 工具（11 个 SSH/SFTP + 2 个依赖/符号解析）和 `/re-ssh-*` 命令。
+提供 13 个 MCP 工具（11 个 SSH/SFTP + 2 个依赖/符号解析）和 12 个 `/re-ssh-*` 命令。
 
 ## 环境要求
 
@@ -42,32 +42,36 @@ VS Code/Cursor 替换为 `${workspaceFolder}`，其他宿主用绝对路径。
 | `/re-ssh-stat <host> <path>` | `ssh_stat` / `ssh_list` | 路径 stat / 目录列表 |
 | `/re-ssh-find <host> <dir> [pattern] [depth]` | `ssh_find` | 有边界文件名搜索 |
 | `/re-ssh-grep <host> <dir> <pattern> [--regex]` | `ssh_grep` | 有边界内容搜索 |
-| `/re-ssh-fetch <host> <path> [candidate...]` | `ssh_fetch` | SFTP 下载、缓存、自动解压 |
-| `/re-ssh-fetch-deps <host> <local-path> [depth] [skip...]` | `ssh_fetch_deps` | 依赖闭包追踪 |
-| `/re-ssh-resolve <host> <local-path> <symbol...>` | `ssh_resolve_symbol` | 符号级跨库解析 |
-| `/re-ssh-fetch-dir <host> <dir> [pattern] [max-files]` | `ssh_fetch_dir` | 目录批量获取 |
-| `/re-ssh-exec <host> <command>` | `ssh_exec` | 远程执行命令，返回退出码 / 输出 / 耗时 |
-| `/re-ssh-push <host> <local-path> <remote-path>` | `ssh_push` / `ssh_push_dir` | SFTP 上传，size / sha256 校验 |
+| `/re-ssh-fetch <project> <host> <path> [candidate...]` | `ssh_fetch` | SFTP 下载、缓存、自动解压 |
+| `/re-ssh-fetch-deps <project> <host> <local-path> [depth] [skip...]` | `ssh_fetch_deps` | 依赖闭包追踪 |
+| `/re-ssh-resolve <project> <host> <local-path> <symbol...>` | `ssh_resolve_symbol` | 符号级跨库解析 |
+| `/re-ssh-fetch-dir <project> <host> <dir> [pattern] [max-files]` | `ssh_fetch_dir` | 目录批量获取 |
+| `/re-ssh-exec <project> <host> <command>` | `ssh_exec` | 远程执行命令，返回退出码 / 输出 / 耗时 |
+| `/re-ssh-push <project> <host> <local-path> [remote-path]` | `ssh_push` / `ssh_push_dir` | SFTP 上传，size / sha256 校验 |
 | `/re-ssh-hash <host> <path...>` | `ssh_hash` | 远程批量校验和 |
-| `/re-ssh-triage <host> <path> [objective]` | — | probe → stat → fetch → deps → symbols |
+| `/re-ssh-triage <project> <host> <path> [objective]` | — | probe → stat → fetch → deps → symbols |
 
 `ssh_exec` 在 POSIX 远端走登录 shell；`ssh_list` 按 `glob` 过滤后分页；依赖/符号解析支持 ELF、PE、Mach-O。
 远端为 Windows 时，所有远端命令自动改用 PowerShell。
+上传时 `remote_path` 可省略或写相对路径：落在 `remote_dir` 下，默认 `~/workdir-<项目名>/`（远端自动创建，结果返回绝对路径）。
 
-## 数据与缓存
+## 本地数据
 
-默认数据根为启动时的当前目录；`RE_SSH_UTIL_DATA` 可显式覆盖。
-下载原件、解压副本和索引都在其中；缓存按 host + path + size + mtime 命中。
-`ssh_fetch` 的 `dest_dir` 可指定 `src/` 下的子目录（如 `targets` 或 `pocvm3/C/Windows/System32`），文件名始终取远端 basename。
-`ssh_exec` / `ssh_push` 的每次调用追加到 `<数据根>/.re-ssh-util/audit.jsonl`。
-主机白名单可用 `RE_SSH_UTIL_HOSTS` 或 `<数据根>/hosts.json`；都未配置时允许任意别名。
+写本地文件或留审计的工具（`ssh_exec`、`ssh_push`、`ssh_push_dir`、`ssh_fetch`、`ssh_fetch_dir`、`ssh_fetch_deps`、`ssh_resolve_symbol`）
+必填 `project_dir`（项目绝对路径）；服务端没有任何默认目录，每次调用的本地状态都落在其中：
+
+- 下载原件与解压副本：`<project_dir>/src/`，`dest_dir` 可指定子目录（如 `targets`），文件名取远端 basename。
+- 索引、元数据、断点、审计：`<project_dir>/.re-ssh-util/`。缓存按 host + path + size + mtime 命中，按项目隔离。
+- `ssh_exec` / `ssh_push` / `ssh_push_dir` 每次调用追加到 `<project_dir>/.re-ssh-util/audit.jsonl`。
+- ControlMaster 套接字在系统临时目录（`$TMPDIR/re-ssh-util-<uid>/`），不含用户数据。
+
+`project_dir` 必须是已存在的绝对目录，`$HOME` 和 `/` 会被拒绝。
 
 ### 环境变量
 
 | 变量 | 作用（默认值） |
 |---|---|
-| `RE_SSH_UTIL_DATA` | 数据根（默认启动时的当前目录） |
-| `RE_SSH_UTIL_HOSTS` | 逗号分隔的主机白名单；`hosts.json` 优先 |
+| `RE_SSH_UTIL_HOSTS` | 逗号分隔的主机白名单；未设置时允许任意别名 |
 | `RE_SSH_UTIL_SSH` / `RE_SSH_UTIL_SFTP` | ssh / sftp 路径（`PATH`） |
 | `RE_SSH_UTIL_CONNECT_TIMEOUT` | 连接超时秒数（10，范围 1–120） |
 | `RE_SSH_UTIL_FETCH_TIMEOUT_MS` | sftp 传输超时毫秒，下载与上传（110000） |

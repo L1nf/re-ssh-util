@@ -1,3 +1,4 @@
+import type { ArtifactStore } from '../cache/store.js';
 import { SshError } from '../util/errors.js';
 import { clampInt } from '../util/numeric.js';
 import { shQuote } from '../util/shell.js';
@@ -17,10 +18,11 @@ const MAX_EXEC_STDERR_BYTES = 64 * 1024;
  * login shell; Windows remotes run it as a PowerShell script. Output is
  * capped and flagged, a timeout returns what was collected, and exit 255
  * (an SSH transport failure, not the remote command) maps to the session's
- * error codes. Every call is written to the audit log.
+ * error codes. Every call is appended to the project's audit log.
  */
 export async function execRemote(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   command: string,
   opts: ExecOptions = {},
@@ -84,7 +86,7 @@ export async function execRemote(
     timed_out: res.timedOut,
     duration_ms: durationMs,
   };
-  await session.audit({
+  await store.appendAudit({
     tool: 'ssh_exec',
     host,
     command,

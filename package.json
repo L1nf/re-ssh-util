@@ -1,6 +1,6 @@
 {
   "name": "re-ssh-util",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "description": "re-ssh-util MCP server: SSH/SFTP remote execution, file transfer, discovery, caching, binary dependency closure and symbol resolution",

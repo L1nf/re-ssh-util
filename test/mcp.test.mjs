@@ -30,6 +30,7 @@ case "$cmd" in
     exit 0 ;;
   *"ls -la"*) cat "$SHIM_LS"; exit 0 ;;
   *"test -d"*) exit 0 ;;
+  *"__ARRE_HOME__"*) echo "__ARRE_HOME__/home/tester"; exit 0 ;;
   *"mkdir -p"*|*"New-Item"*) printf '%s\\n' "$cmd" >> "$SHIM_LOG"; exit 0 ;;
   *)
     printf '%s\\n' "$cmd" >> "$SHIM_LOG"
@@ -66,15 +67,16 @@ async function setup(t, env = {}) {
   const log = path.join(dir, 'ssh.log');
   const sftpLog = path.join(dir, 'sftp.log');
   const ls = path.join(dir, 'ls.txt');
-  const root = path.join(dir, 'root');
+  const project = path.join(dir, 'project');
   await fs.writeFile(sshBin, SSH_SHIM, { mode: 0o755 });
   await fs.writeFile(sftpBin, SFTP_SHIM, { mode: 0o755 });
   await fs.writeFile(ls, LS_FIXTURE);
+  await fs.mkdir(project);
 
   const previous = { ...process.env };
   Object.assign(process.env, { SHIM_LOG: log, SHIM_SFTP_LOG: sftpLog, SHIM_LS: ls, RE_SSH_UTIL_NO_CONTROL: '1' }, env);
 
-  const server = buildServer({ root }, { sshBin, sftpBin, connectTimeoutS: 2, fetchTimeoutMs: 5000 });
+  const server = buildServer({ sshBin, sftpBin, connectTimeoutS: 2, fetchTimeoutMs: 5000 });
   const client = new Client({ name: 'test', version: '0.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -99,7 +101,7 @@ async function setup(t, env = {}) {
     return { isError: Boolean(res.isError), ...parsed };
   };
   const read = (file) => fs.readFile(file, 'utf8').catch(() => '');
-  return { call, dir, root, readLog: () => read(log), readSftp: () => read(sftpLog) };
+  return { call, dir, project, readLog: () => read(log), readSftp: () => read(sftpLog) };
 }
 
 test('ssh_list filters by glob and pages a directory', async (t) => {
@@ -128,30 +130,37 @@ test('ssh_hash parses one batched round-trip', async (t) => {
 });
 
 test('ssh_exec returns the exit code and flags a truncated stdout', async (t) => {
-  const { call, root } = await setup(t, { SHIM_EXEC_STDOUT: 'x'.repeat(5000), SHIM_EXEC_CODE: '3' });
-  const r = await call('ssh_exec', { host: 'h', command: 'echo hi', max_output_bytes: 1024 });
+  const { call, project } = await setup(t, { SHIM_EXEC_STDOUT: 'x'.repeat(5000), SHIM_EXEC_CODE: '3' });
+  const r = await call('ssh_exec', { host: 'h', project_dir: project, command: 'echo hi', max_output_bytes: 1024 });
   assert.equal(r.ok, true);
   assert.equal(r.exit_code, 3);
   assert.equal(r.stdout.length, 1024);
   assert.equal(r.stdout_truncated, true);
   assert.equal(r.shell, 'sh');
-  const audit = (await fs.readFile(path.join(root, '.re-ssh-util', 'audit.jsonl'), 'utf8')).trim().split('\n');
+  const audit = (await fs.readFile(path.join(project, '.re-ssh-util', 'audit.jsonl'), 'utf8'))
+    .trim()
+    .split('\n');
   assert.equal(JSON.parse(audit[0]).tool, 'ssh_exec');
   assert.equal(JSON.parse(audit[0]).exit_code, 3);
 });
 
 test('ssh_exec is refused when RE_SSH_UTIL_NO_EXEC=1', async (t) => {
-  const { call } = await setup(t, { RE_SSH_UTIL_NO_EXEC: '1' });
-  const r = await call('ssh_exec', { host: 'h', command: 'echo hi' });
+  const { call, project } = await setup(t, { RE_SSH_UTIL_NO_EXEC: '1' });
+  const r = await call('ssh_exec', { host: 'h', project_dir: project, command: 'echo hi' });
   assert.equal(r.isError, true);
   assert.equal(r.error.code, 'EXEC_DISABLED');
 });
 
 test('ssh_push creates the parent, puts the file and verifies by size', async (t) => {
-  const { call, dir, readLog, readSftp } = await setup(t, { SHIM_STAT_COUNT: '1' });
+  const { call, dir, project, readLog, readSftp } = await setup(t, { SHIM_STAT_COUNT: '1' });
   const local = path.join(dir, 'poc.bin');
   await fs.writeFile(local, Buffer.alloc(1024));
-  const r = await call('ssh_push', { host: 'h', local_path: local, remote_path: '/opt/poc/poc.bin' });
+  const r = await call('ssh_push', {
+    host: 'h',
+    project_dir: project,
+    local_path: local,
+    remote_path: '/opt/poc/poc.bin',
+  });
   assert.equal(r.ok, true);
   assert.equal(r.status, 'uploaded');
   assert.equal(r.remote_size, 1024);
@@ -161,13 +170,18 @@ test('ssh_push creates the parent, puts the file and verifies by size', async (t
 });
 
 test('ssh_push_dir uploads in one batch and stats every target', async (t) => {
-  const { call, dir, readSftp } = await setup(t, { SHIM_STAT_COUNT: '3' });
+  const { call, dir, project, readSftp } = await setup(t, { SHIM_STAT_COUNT: '3' });
   const src = path.join(dir, 'tree');
   await fs.mkdir(path.join(src, 'sub'), { recursive: true });
   for (const name of ['a.c', 'b.c', 'sub/c.c']) {
     await fs.writeFile(path.join(src, name), Buffer.alloc(1024));
   }
-  const r = await call('ssh_push_dir', { host: 'h', local_dir: src, remote_dir: '/opt/src' });
+  const r = await call('ssh_push_dir', {
+    host: 'h',
+    project_dir: project,
+    local_dir: src,
+    remote_dir: '/opt/src',
+  });
   assert.equal(r.ok, true);
   assert.equal(r.counts.uploaded, 3);
   assert.equal(r.total_bytes, 3072);
@@ -175,22 +189,48 @@ test('ssh_push_dir uploads in one batch and stats every target', async (t) => {
 });
 
 test('ssh_fetch rejects a dest_dir outside src/', async (t) => {
-  const { call } = await setup(t);
-  const up = await call('ssh_fetch', { host: 'h', path: '/x/y.bin', dest_dir: '../elsewhere' });
+  const { call, project } = await setup(t);
+  const up = await call('ssh_fetch', { host: 'h', project_dir: project, path: '/x/y.bin', dest_dir: '../elsewhere' });
   assert.equal(up.isError, true);
   assert.equal(up.error.code, 'INVALID_INPUT');
-  const abs = await call('ssh_fetch', { host: 'h', path: '/x/y.bin', dest_dir: '/etc' });
+  const abs = await call('ssh_fetch', { host: 'h', project_dir: project, path: '/x/y.bin', dest_dir: '/etc' });
   assert.equal(abs.isError, true);
   assert.equal(abs.error.code, 'INVALID_INPUT');
 });
 
 test('ssh_fetch lands under src/<dest_dir>/ and keeps by_path out of index.json', async (t) => {
-  const { call, root } = await setup(t, { SHIM_SFTP_PAYLOAD: 'hello', SHIM_STAT_COUNT: '1' });
-  const r = await call('ssh_fetch', { host: 'h', path: '/x/hello.txt', dest_dir: 'targets' });
+  const { call, project } = await setup(t, { SHIM_SFTP_PAYLOAD: 'hello', SHIM_STAT_COUNT: '1' });
+  const r = await call('ssh_fetch', {
+    host: 'h',
+    project_dir: project,
+    path: '/x/hello.txt',
+    dest_dir: 'targets',
+  });
   assert.equal(r.ok, true);
-  assert.equal(r.local_path, path.join(root, 'src', 'targets', 'hello.txt'));
+  assert.equal(r.local_path, path.join(project, 'src', 'targets', 'hello.txt'));
   assert.equal(await fs.readFile(r.local_path, 'utf8'), 'hello');
-  const index = JSON.parse(await fs.readFile(path.join(root, '.re-ssh-util', 'index.json'), 'utf8'));
+  const index = JSON.parse(await fs.readFile(path.join(project, '.re-ssh-util', 'index.json'), 'utf8'));
   assert.equal('by_path' in index, false);
   assert.equal(index.entries.h['/x/hello.txt'].src_path, 'src/targets/hello.txt');
+});
+
+test('ssh_push defaults remote_path to ~/workdir-<project>/<name>', async (t) => {
+  const { call, dir, project, readLog } = await setup(t, { SHIM_STAT_COUNT: '1' });
+  const local = path.join(dir, 'poc.bin');
+  await fs.writeFile(local, Buffer.alloc(1024));
+  const r = await call('ssh_push', { host: 'h', project_dir: project, local_path: local });
+  assert.equal(r.ok, true);
+  assert.equal(r.remote_path, '/home/tester/workdir-project/poc.bin');
+  assert.match(await readLog(), /mkdir -p -- '\/home\/tester\/workdir-project'/);
+});
+
+test('project_dir is required and $HOME is rejected', async (t) => {
+  const { call, dir } = await setup(t);
+  const local = path.join(dir, 'poc.bin');
+  await fs.writeFile(local, Buffer.alloc(16));
+  const missing = await call('ssh_push', { host: 'h', local_path: local });
+  assert.equal(missing.isError, true);
+  const home = await call('ssh_push', { host: 'h', project_dir: os.homedir(), local_path: local });
+  assert.equal(home.isError, true);
+  assert.equal(home.error.code, 'INVALID_INPUT');
 });

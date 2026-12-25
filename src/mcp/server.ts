@@ -3,17 +3,23 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { z } from 'zod';
-import { ArtifactStore, defaultDataRoot } from '../cache/store.js';
 import { SshClient } from '../ssh/client.js';
 import type { SshClientOptions } from '../ssh/types.js';
 import { SshError, excerpt } from '../util/errors.js';
 
 const SERVER_NAME = 're-ssh-util';
 // Mirrors package.json (the bundle avoids importing it just for this field).
-const SERVER_VERSION = '0.2.0';
+const SERVER_VERSION = '0.2.1';
 
 const HOST_DESC =
   'SSH host alias from ~/.ssh/config (optionally user@host). ProxyJump, SSH Agent and key auth come from the local OpenSSH configuration.';
+
+const PROJECT_DIR = z
+  .string()
+  .min(1)
+  .describe(
+    'Absolute local project directory. Downloads go to <project_dir>/src/[/dest_dir]/, state and the audit log to <project_dir>/.re-ssh-util/. Required: the server has no default location. $HOME and / are rejected.',
+  );
 
 // Schemas shared by several tools; one definition keeps the wording in sync.
 const MAX_BYTES = z.number().int().positive().optional().describe('Per-file size limit in bytes (default 512 MiB)');
@@ -82,9 +88,8 @@ function guard<T>(fn: () => Promise<T>) {
   return fn().then(ok, fail);
 }
 
-export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClientOptions): McpServer {
-  const store = new ArtifactStore(storeOpts?.root);
-  const client = new SshClient(store, clientOpts);
+export function buildServer(clientOpts?: SshClientOptions): McpServer {
+  const client = new SshClient(clientOpts);
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
 
   server.registerTool(
@@ -130,9 +135,10 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
     'ssh_exec',
     {
       description:
-        'Run a command on the remote host (login shell on POSIX, PowerShell on Windows; cwd sets the directory) and return exit_code, stdout, stderr and duration_ms. stdout is capped at max_output_bytes and flagged stdout_truncated; a timeout returns the output so far with timed_out=true. Emits progress notifications.',
+        'Run a command on the remote host (login shell on POSIX, PowerShell on Windows; cwd sets the directory) and return exit_code, stdout, stderr and duration_ms. stdout is capped at max_output_bytes and flagged stdout_truncated; a timeout returns the output so far with timed_out=true. Emits progress notifications. Every call is appended to <project_dir>/.re-ssh-util/audit.jsonl.',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         command: z.string().min(1).describe('Command line for the remote shell (sh on POSIX, PowerShell on Windows)'),
         cwd: z.string().min(1).optional().describe('Absolute remote directory to run in'),
         timeout_s: z.number().int().min(1).max(600).default(60).describe('Timeout in seconds (default 60)'),
@@ -145,10 +151,10 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
           .describe('stdout cap in bytes (default 262144); stderr is capped at 64 KiB'),
       },
     },
-    async ({ host, command, cwd, timeout_s, max_output_bytes }, extra) => {
+    async ({ host, project_dir, command, cwd, timeout_s, max_output_bytes }, extra) => {
       const send = progressSender(server, extra);
       return guard(() =>
-        client.exec(host, command, {
+        client.exec(host, project_dir, command, {
           cwd,
           timeoutS: timeout_s,
           maxOutputBytes: max_output_bytes,
@@ -164,29 +170,42 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
     'ssh_push',
     {
       description:
-        'Upload a local file to the remote host over SFTP: create the remote parent directory (mkdir), put the file, then verify the transfer by size or sha256 (verify). overwrite=false skips an existing remote file. A remote_path ending in "/" names a directory and the local base name is appended.',
+        'Upload a local file to the remote host over SFTP: create the remote parent directory (mkdir), put the file, then verify the transfer by size or sha256 (verify). overwrite=false skips an existing remote file. remote_path may be absolute, relative to remote_dir, or omitted (= remote_dir/<local base name>); remote_dir defaults to ~/workdir-<project basename> on the remote. A remote_path ending in "/" names a directory and the local base name is appended.',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         local_path: z.string().min(1).describe('Absolute local file path'),
-        remote_path: z.string().min(1).describe('Absolute remote file path (C:/x on Windows)'),
+        remote_path: z.string().min(1).optional().describe('Remote file path: absolute, ~/..., or relative to remote_dir'),
+        remote_dir: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Remote directory for a relative or omitted remote_path (absolute or ~/...; default ~/workdir-<project basename>)'),
         overwrite: z.boolean().default(true).describe('Replace an existing remote file (default true)'),
         mkdir: z.boolean().default(true).describe('Create the remote parent directory (default true)'),
         verify: z.enum(['size', 'sha256', 'none']).default('size').describe('Post-upload check (default size)'),
       },
     },
-    async ({ host, local_path, remote_path, overwrite, mkdir, verify }) =>
-      guard(() => client.push(host, local_path, remote_path, { overwrite, mkdir, verify })),
+    async ({ host, project_dir, local_path, remote_path, remote_dir, overwrite, mkdir, verify }) =>
+      guard(() =>
+        client.push(host, project_dir, local_path, remote_path, { overwrite, mkdir, verify, remoteDir: remote_dir }),
+      ),
   );
 
   server.registerTool(
     'ssh_push_dir',
     {
       description:
-        'Upload a local directory\'s files to a remote directory under a file-count and total-byte budget (smallest first; over-budget files are skipped). Parent directories are created, files go in one SFTP batch and every target is stat-ed afterwards: uploaded / size_mismatch / failed.',
+        'Upload a local directory\'s files to a remote directory under a file-count and total-byte budget (smallest first; over-budget files are skipped). remote_dir defaults to ~/workdir-<project basename>. Parent directories are created, files go in one SFTP batch and every target is stat-ed afterwards: uploaded / size_mismatch / failed.',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         local_dir: z.string().min(1).describe('Absolute local directory path'),
-        remote_dir: z.string().min(1).describe('Absolute remote directory path'),
+        remote_dir: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Remote target directory (absolute or ~/...; default ~/workdir-<project basename>)'),
         pattern: z.string().min(1).optional().describe('Glob filter on file names, e.g. "*.c"'),
         max_depth: z.number().int().min(1).max(10).default(3).describe('Directory depth (default 3)'),
         max_files: z.number().int().min(1).max(500).default(50).describe('File-count budget (default 50)'),
@@ -199,9 +218,9 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
         overwrite: z.boolean().default(true).describe('Replace existing remote files (default true)'),
       },
     },
-    async ({ host, local_dir, remote_dir, pattern, max_depth, max_files, max_total_bytes, overwrite }) =>
+    async ({ host, project_dir, local_dir, remote_dir, pattern, max_depth, max_files, max_total_bytes, overwrite }) =>
       guard(() =>
-        client.pushDir(host, local_dir, remote_dir, {
+        client.pushDir(host, project_dir, local_dir, remote_dir, {
           pattern,
           maxDepth: max_depth,
           maxFiles: max_files,
@@ -287,6 +306,7 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
         'Resolve the shared-library dependencies of an already-downloaded local ELF (DT_NEEDED + rpath/$ORIGIN), PE (import table) or Mach-O (LC_LOAD_DYLIB) binary and fetch every dependency present on the remote host. Loader directories come from the binary (Linux arch dirs, Windows System32/SysWOW64 by bitness, macOS loader dirs); candidates are probed with batched stats and reported per library. Use before hunting for libraries manually.',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         local_path: z
           .string()
           .min(1)
@@ -297,9 +317,9 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
         max_bytes: MAX_BYTES,
       },
     },
-    async ({ host, local_path, extra_dirs, skip, max_depth, max_bytes }) =>
+    async ({ host, project_dir, local_path, extra_dirs, skip, max_depth, max_bytes }) =>
       guard(() =>
-        client.fetchDeps(host, local_path, {
+        client.fetchDeps(host, project_dir, local_path, {
           extraDirs: extra_dirs,
           skip,
           maxDepth: max_depth,
@@ -315,6 +335,7 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
         'Batch-fetch the files of a remote directory under a file-count cap and a total-byte budget (smallest files first). Use for plugin directories, /lib/modules/<kernel> and similar sets; individual over-budget files are reported as skipped.',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         path: z.string().min(1).describe('Absolute remote directory to fetch from'),
         pattern: z.string().min(1).optional().describe('Optional glob for find -name, e.g. "*.so*"'),
         max_depth: z.number().int().min(1).max(10).default(1).describe('Directory depth (default 1)'),
@@ -329,9 +350,9 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
         max_bytes: MAX_BYTES,
       },
     },
-    async ({ host, path: p, pattern, max_depth, max_files, max_total_bytes, timeout_s, max_bytes }) =>
+    async ({ host, project_dir, path: p, pattern, max_depth, max_files, max_total_bytes, timeout_s, max_bytes }) =>
       guard(() =>
-        client.fetchDir(host, p, {
+        client.fetchDir(host, project_dir, p, {
           pattern,
           maxDepth: max_depth,
           maxFiles: max_files,
@@ -346,9 +367,10 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
     'ssh_resolve_symbol',
     {
       description:
-        'Resolve symbol names imported by a downloaded local ELF, PE or Mach-O binary against its dependencies: dependencies are fetched as needed (cache-aware) and their exports (.dynsym, PE export table, Mach-O symtab) are parsed locally. Returns the owning library, its cache path and the export address (ELF/Mach-O VA or PE RVA).',
+        'Resolve symbol names imported by a downloaded local ELF, PE or Mach-O binary against its dependencies: dependencies are fetched as needed (cache-aware) and their exports (.dynsym, PE export table, Mach-O symtab) are parsed locally. Returns the owning library, its local path and the export address (ELF/Mach-O VA or PE RVA).',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         local_path: z
           .string()
           .min(1)
@@ -364,9 +386,9 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
         max_bytes: MAX_BYTES,
       },
     },
-    async ({ host, local_path, symbols, skip, extra_dirs, max_depth, max_bytes }) =>
+    async ({ host, project_dir, local_path, symbols, skip, extra_dirs, max_depth, max_bytes }) =>
       guard(() =>
-        client.resolveSymbol(host, local_path, symbols, {
+        client.resolveSymbol(host, project_dir, local_path, symbols, {
           skip,
           extraDirs: extra_dirs,
           maxDepth: max_depth,
@@ -379,9 +401,10 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
     'ssh_fetch',
     {
       description:
-        'Download a remote file over SFTP (resumable, SHA-256 verified) into src/ or src/<dest_dir>/ and return the local path with provenance and transfer stats. gzip/xz/zstd/bzip2 files are auto-decompressed (original kept in cache). Re-fetching an unchanged file returns cache_hit=true. Emits progress notifications.',
+        'Download a remote file over SFTP (resumable, SHA-256 verified) into <project_dir>/src/ or src/<dest_dir>/ and return the local path with provenance and transfer stats. gzip/xz/zstd/bzip2 files are auto-decompressed (original kept in cache). Re-fetching an unchanged file returns cache_hit=true. Emits progress notifications.',
       inputSchema: {
         host: z.string().min(1).describe(HOST_DESC),
+        project_dir: PROJECT_DIR,
         path: z
           .string()
           .min(1)
@@ -403,11 +426,11 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
           .min(1)
           .optional()
           .describe(
-            'Subdirectory under src/ to place the file in (created if missing), e.g. "targets" or "pocvm3/C/Windows/System32". Absolute paths and ".." are rejected; the file keeps its remote base name.',
+            'Subdirectory under <project_dir>/src/ to place the file in (created if missing), e.g. "targets" or "pocvm3/C/Windows/System32". Absolute paths and ".." are rejected; the file keeps its remote base name.',
           ),
       },
     },
-    async ({ host, path, candidates, max_bytes, dest_dir }, extra) => {
+    async ({ host, project_dir, path, candidates, max_bytes, dest_dir }, extra) => {
       if (!path && !candidates) {
         return fail(
           new SshError('INVALID_INPUT', 'Provide either path (exact) or candidates (ordered list)'),
@@ -416,7 +439,9 @@ export function buildServer(storeOpts?: { root?: string }, clientOpts?: SshClien
       const paths = [...(path ? [path] : []), ...(candidates ?? [])];
       const send = progressSender(server, extra, 0);
       const onProgress = send ? (bytes: number, _total: number | null) => send(bytes) : undefined;
-      return guard(() => client.fetch(host, paths, { maxBytes: max_bytes, onProgress, destDir: dest_dir }));
+      return guard(() =>
+        client.fetch(host, project_dir, paths, { maxBytes: max_bytes, onProgress, destDir: dest_dir }),
+      );
     },
   );
 
@@ -429,7 +454,7 @@ export async function main(): Promise<void> {
     const server = buildServer();
     const transport = new StdioServerTransport();
     await server.connect(transport);
-    console.error(`[${SERVER_NAME}] ready, cache root: ${defaultDataRoot()}`);
+    console.error(`[${SERVER_NAME}] ready`);
   } catch (err) {
     console.error(`[${SERVER_NAME}] fatal:`, err);
     process.exit(1);

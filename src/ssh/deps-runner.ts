@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { ArtifactStore } from '../cache/store.js';
 import { mapLimit } from '../util/async.js';
 import { parseBinaryDynamic, parseBinarySymbols, type BinaryDynamicInfo } from '../binary/binary.js';
 import { SshError, assertLocalPath } from '../util/errors.js';
@@ -20,9 +21,9 @@ import type {
 } from './types.js';
 
 /** Shared dependency context: format-aware dynamic info plus ordered remote search dirs. */
-async function depContext(session: SshSession, localPath: string, extraDirs?: string[]) {
+async function depContext(store: ArtifactStore, localPath: string, extraDirs?: string[]) {
   const info = await parseBinaryDynamic(localPath);
-  const meta = await session.store.metadataFor(localPath);
+  const meta = await store.metadataFor(localPath);
   const originDir = meta?.remote_path ? path.posix.dirname(meta.remote_path) : null;
   return {
     info,
@@ -34,13 +35,14 @@ async function depContext(session: SshSession, localPath: string, extraDirs?: st
 /** Probe and fetch one dependency from its ordered candidate paths. */
 async function fetchNeeded(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   name: string,
   candidates: string[],
   maxBytes?: number,
 ): Promise<DepFetchEntry> {
   try {
-    const r = await fetchFile(session, host, candidates, maxBytes);
+    const r = await fetchFile(session, store, host, candidates, { maxBytes });
     return {
       name,
       status: r.cache_hit ? 'cache_hit' : 'fetched',
@@ -65,6 +67,7 @@ async function fetchNeeded(
 /** BFS dependency closure shared by fetchDeps and resolveSymbol. */
 async function collectDependencies(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   localPath: string,
   opts: DepsOptions,
@@ -77,7 +80,7 @@ async function collectDependencies(
   const maxDepth = clampInt(opts.maxDepth, 1, 1, 3);
   const maxLibs = 64;
   const skip = new Set(opts.skip ?? []);
-  const root = await depContext(session, localPath, opts.extraDirs);
+  const root = await depContext(store, localPath, opts.extraDirs);
 
   type Pending = {
     name: string;
@@ -112,6 +115,7 @@ async function collectDependencies(
       if (skip.has(item.name)) return { name: item.name, status: 'skipped', depth: item.depth };
       const entry = await fetchNeeded(
         session,
+        store,
         host,
         item.name,
         depCandidates(item.name, item.info, item.dirs, item.originDir),
@@ -127,7 +131,7 @@ async function collectDependencies(
     const expandable = entries.filter((entry) => (entry.depth ?? 1) < maxDepth && entry.local_path);
     const children = await mapLimit(expandable, 4, async (entry) => ({
       depth: entry.depth ?? 1,
-      child: await depContext(session, entry.local_path!, opts.extraDirs).catch(() => null),
+      child: await depContext(store, entry.local_path!, opts.extraDirs).catch(() => null),
     }));
     for (const { depth, child } of children) {
       if (!child) continue;
@@ -157,13 +161,14 @@ async function collectDependencies(
  */
 export async function fetchDeps(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   localPath: string,
   opts: DepsOptions = {},
 ): Promise<DepsResult> {
   session.checkHost(host);
   assertLocalPath(localPath);
-  const { root, needed, truncated, maxDepth } = await collectDependencies(session, host, localPath, opts);
+  const { root, needed, truncated, maxDepth } = await collectDependencies(session, store, host, localPath, opts);
   const counts = countByStatus(needed);
   return {
     host,
@@ -187,6 +192,7 @@ export async function fetchDeps(
  */
 export async function fetchDir(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   remotePath: string,
   opts: DirFetchOptions = {},
@@ -219,7 +225,7 @@ export async function fetchDir(
       continue;
     }
     try {
-      const r = await fetchFile(session, host, p, opts.maxBytes, undefined, s);
+      const r = await fetchFile(session, store, host, p, { maxBytes: opts.maxBytes, knownStat: s });
       const status = r.cache_hit ? 'cache_hit' : 'fetched';
       files.push({ remote_path: p, status, local_path: r.local_path, sha256: r.sha256, size: r.size });
       fetched++;
@@ -247,6 +253,7 @@ export async function fetchDir(
  */
 export async function resolveSymbol(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   localPath: string,
   symbols: string[],
@@ -263,7 +270,7 @@ export async function resolveSymbol(
     }
   }
 
-  const { root, needed: searched } = await collectDependencies(session, host, localPath, opts);
+  const { root, needed: searched } = await collectDependencies(session, store, host, localPath, opts);
   const symInfo = await parseBinarySymbols(localPath);
   const importedSet = new Set(symInfo.imports.map((s) => s.name));
 

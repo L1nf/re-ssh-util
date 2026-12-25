@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { ArtifactStore } from '../cache/store.js';
 import { SshError, assertLocalPath } from '../util/errors.js';
 import { clampInt } from '../util/numeric.js';
 import { globToRegExp, normalizeRemotePath, type RemotePath } from '../util/paths.js';
@@ -24,6 +25,34 @@ function assertPushEnabled(session: SshSession): void {
   if (!session.pushEnabled()) {
     throw new SshError('PUSH_DISABLED', 'ssh_push is disabled (RE_SSH_UTIL_NO_PUSH=1)');
   }
+}
+
+const trimEnd = (s: string) => (s.endsWith('/') ? s.slice(0, -1) : s);
+
+/** Expand a leading "~" or "~/" to the remote home directory. */
+async function expandTilde(session: SshSession, host: string, p: string): Promise<string> {
+  if (p === '~' || p.startsWith('~/')) return (await session.remoteHome(host)) + p.slice(1);
+  return p;
+}
+
+const isAbsoluteRemote = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
+
+/**
+ * Remote directory a push lands in. Unset → ~/workdir-<project basename> on
+ * the remote (created on demand, stable per project); "~/..." expands to the
+ * remote home; anything else must be an absolute remote path.
+ */
+async function remoteBase(
+  session: SshSession,
+  host: string,
+  dir: string | undefined,
+  projectRoot: string,
+): Promise<string> {
+  if (dir === undefined) {
+    const name = path.basename(projectRoot).replace(/[^A-Za-z0-9._-]+/g, '_') || 'project';
+    return `${await session.remoteHome(host)}/workdir-${name}`;
+  }
+  return (await session.remotePath(host, await expandTilde(session, host, dir))).display;
 }
 
 /** "/" or "C:/" — a directory that needs no mkdir. */
@@ -60,13 +89,15 @@ async function sftpBatch(session: SshSession, host: string, batch: string): Prom
 /**
  * Upload one local file over sftp. The remote parent directory is created
  * first (mkdir), then the transfer is verified by size or sha256 (verify).
- * overwrite=false skips an existing remote file.
+ * overwrite=false skips an existing remote file. remote_path may be omitted
+ * or relative: it then lands under remote_dir (default ~/workdir-<project>).
  */
 export async function pushFile(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   localPath: string,
-  remotePath: string,
+  remotePath: string | undefined,
   opts: PushOptions = {},
 ): Promise<PushResult> {
   session.checkHost(host);
@@ -78,12 +109,15 @@ export async function pushFile(
     throw new SshError('INVALID_INPUT', `local_path must be a file, not a directory: ${localPath}`);
   }
 
-  let rp = await session.remotePath(host, remotePath);
+  let target = remotePath === undefined ? undefined : await expandTilde(session, host, remotePath);
+  if (target === undefined || !isAbsoluteRemote(target)) {
+    const base = trimEnd(await remoteBase(session, host, opts.remoteDir, store.root));
+    const rel = target === undefined ? path.basename(localPath) : target.replace(/^[\\/]+/, '');
+    target = `${base}/${rel}`;
+  }
+  let rp = await session.remotePath(host, target);
   // A trailing slash addresses a directory: the remote name is the local base name.
   if (rp.display.endsWith('/')) rp = normalizeRemotePath(rp.display + path.basename(localPath))!;
-  if (rp.display.endsWith('/')) {
-    throw new SshError('INVALID_INPUT', `remote_path must reference a file: ${JSON.stringify(remotePath)}`);
-  }
 
   const verify: PushVerify = opts.verify ?? 'size';
   if (opts.overwrite === false) {
@@ -100,7 +134,7 @@ export async function pushFile(
         duration_ms: 0,
         bytes_per_sec: 0,
       };
-      await session.audit({
+      await store.appendAudit({
         tool: 'ssh_push',
         host,
         local_path: localPath,
@@ -171,7 +205,7 @@ export async function pushFile(
     duration_ms: durationMs,
     bytes_per_sec: Math.round((local.size / durationMs) * 1000),
   };
-  await session.audit({
+  await store.appendAudit({
     tool: 'ssh_push',
     host,
     local_path: localPath,
@@ -213,15 +247,17 @@ async function walkLocal(root: string, maxDepth: number, pattern?: string): Prom
 
 /**
  * Upload the files of a local directory to a remote directory under a file
- * count and a total byte budget (smallest first). Remote parent directories
- * are created in one round-trip, all files go in one sftp batch, and every
- * target is stat'ed afterwards: uploaded / size_mismatch / failed.
+ * count and a total byte budget (smallest first). remote_dir defaults to
+ * ~/workdir-<project basename>. Remote parent directories are created in one
+ * round-trip, all files go in one sftp batch, and every target is stat'ed
+ * afterwards: uploaded / size_mismatch / failed.
  */
 export async function pushDir(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   localDir: string,
-  remoteDir: string,
+  remoteDir: string | undefined,
   opts: PushDirOptions = {},
 ): Promise<PushDirResult> {
   session.checkHost(host);
@@ -235,11 +271,11 @@ export async function pushDir(
   const maxFiles = clampInt(opts.maxFiles, 50, 1, 500);
   const maxTotalBytes = clampInt(opts.maxTotalBytes, 256 * 1024 * 1024, 1, 2 ** 40);
 
-  const rp = await session.remotePath(host, remoteDir);
-  const trim = (s: string) => (s.endsWith('/') ? s.slice(0, -1) : s);
-  const displayBase = trim(rp.display);
-  const shellBase = trim(rp.shell);
-  const sftpBase = trim(rp.sftp);
+  const displayBase = trimEnd(await remoteBase(session, host, remoteDir, store.root));
+  const base = normalizeRemotePath(displayBase)!;
+  const shellBase = base.shell;
+  const sftpBase = base.sftp;
+  const targetOf = (f: LocalFile) => `${displayBase}/${f.rel}`;
 
   const found = (await walkLocal(localDir, maxDepth, opts.pattern)).sort((a, b) => a.size - b.size);
   const files: PushDirEntry[] = [];
@@ -247,7 +283,7 @@ export async function pushDir(
   let total = 0;
   for (const f of found) {
     if (admitted.length >= maxFiles || total + f.size > maxTotalBytes) {
-      files.push({ local_path: f.abs, remote_path: `${displayBase}/${f.rel}`, status: 'skipped', size: f.size });
+      files.push({ local_path: f.abs, remote_path: targetOf(f), status: 'skipped', size: f.size });
       continue;
     }
     admitted.push(f);
@@ -257,7 +293,7 @@ export async function pushDir(
   const startedAt = Date.now();
   let upload = admitted;
   if (opts.overwrite === false && upload.length > 0) {
-    const targets = upload.map((f) => `${displayBase}/${f.rel}`);
+    const targets = upload.map(targetOf);
     const existing = await statMany(session, host, targets);
     upload = upload.filter((f, i) => {
       if (!existing[i]?.exists) return true;
@@ -279,7 +315,7 @@ export async function pushDir(
       upload.map((f) => `-put ${sftpQuote(f.abs)} ${sftpQuote(`${sftpBase}/${f.rel}`)}`).join('\n') + '\n';
     await sftpBatch(session, host, batch);
 
-    const targets = upload.map((f) => `${displayBase}/${f.rel}`);
+    const targets = upload.map(targetOf);
     const stats = await statMany(session, host, targets);
     upload.forEach((f, i) => {
       const s = stats[i];
@@ -295,7 +331,7 @@ export async function pushDir(
   }
 
   const durationMs = Math.max(1, Date.now() - startedAt);
-  await session.audit({
+  await store.appendAudit({
     tool: 'ssh_push_dir',
     host,
     local_dir: localDir,

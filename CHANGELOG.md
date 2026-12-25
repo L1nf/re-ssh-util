@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- 破坏性变更：写本地文件或留审计的 7 个工具必填 `project_dir`，本地状态（`src/`、`.re-ssh-util/`）按项目隔离；移除 `RE_SSH_UTIL_DATA`、cwd 回退和 `hosts.json`。
+- `ssh_push` / `ssh_push_dir` 的 `remote_path` / `remote_dir` 可省略，默认落远端 `~/workdir-<项目名>/`。
+- ControlMaster 套接字移到系统临时目录。
+
 ## 0.2.0
 
 - 新增 `ssh_exec`（超时 / 输出上限 / 进度通知）与 `audit.jsonl` 审计日志。

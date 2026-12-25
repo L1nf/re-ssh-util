@@ -98,7 +98,8 @@ export interface FetchResult {
   cache_hit: boolean;
   remote_mtime: number | null;
   fetched_at: string;
-  cache_root: string;
+  /** Project directory the artifact was placed in (the project_dir argument). */
+  project_dir: string;
   /** Subdirectory under src/ the artifact was placed in (ssh_fetch dest_dir). */
   dest_dir?: string;
   resolved_via: 'path' | 'candidates';
@@ -118,6 +119,13 @@ export interface FetchResult {
 }
 
 export type ProgressFn = (bytes: number, total: number | null) => void;
+
+export interface FetchOptions {
+  maxBytes?: number;
+  /** Subdirectory under <project_dir>/src/ (relative, no ".."). */
+  destDir?: string;
+  onProgress?: ProgressFn;
+}
 
 export interface DepFetchEntry {
   name: string;
@@ -257,6 +265,8 @@ export interface PushOptions {
   overwrite?: boolean;
   mkdir?: boolean;
   verify?: PushVerify;
+  /** Remote directory for a relative or omitted remote_path; "~/..." is expanded on the remote. */
+  remoteDir?: string;
 }
 
 export interface PushResult {

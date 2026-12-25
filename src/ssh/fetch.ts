@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { ArtifactStore } from '../cache/store.js';
 import { mapLimit } from '../util/async.js';
 import { detectCompression, decompressToFile } from '../util/decompress.js';
 import { SshError } from '../util/errors.js';
@@ -9,7 +10,7 @@ import { sha256File } from '../util/sha256.js';
 import { sftpQuote } from '../util/shell.js';
 import { stat, statMany } from './query.js';
 import { envInt, type SshSession } from './session.js';
-import type { FetchResult, ProgressFn, StatResult } from './types.js';
+import type { FetchOptions, FetchResult, ProgressFn, StatResult } from './types.js';
 
 /**
  * Fetch a remote file. `remotePathOrCandidates` is either one absolute path
@@ -21,15 +22,13 @@ import type { FetchResult, ProgressFn, StatResult } from './types.js';
  */
 export async function fetchFile(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   remotePathOrCandidates: string | string[],
-  maxBytes?: number,
-  onProgress?: ProgressFn,
-  knownStat?: StatResult,
-  rawDestDir?: string,
+  opts: FetchOptions & { knownStat?: StatResult } = {},
 ): Promise<FetchResult> {
   session.checkHost(host);
-  const destDir = normalizeDestDir(rawDestDir);
+  const destDir = normalizeDestDir(opts.destDir);
   const candidates = Array.isArray(remotePathOrCandidates)
     ? remotePathOrCandidates
     : [remotePathOrCandidates];
@@ -38,8 +37,8 @@ export async function fetchFile(
   // A caller that just batched-stat'ed the path (fetchDir) can hand the
   // result over and skip a second probe round-trip.
   const probes =
-    knownStat !== undefined && candidates.length === 1
-      ? [{ path: candidates[0], stat: knownStat }]
+    opts.knownStat !== undefined && candidates.length === 1
+      ? [{ path: candidates[0], stat: opts.knownStat }]
       : await probeCandidates(session, host, candidates, probeErrors);
 
   let unreadable: SshError | null = null;
@@ -66,10 +65,14 @@ export async function fetchFile(
     });
   }
 
-  const result = await fetchResolved(session, host, chosen.path, chosen.stat, maxBytes, onProgress, destDir);
+  const result = await fetchResolved(session, store, host, chosen.path, chosen.stat, {
+    maxBytes: opts.maxBytes,
+    onProgress: opts.onProgress,
+    destDir,
+  });
   return {
     ...result,
-    cache_root: session.store.root,
+    project_dir: store.root,
     ...(destDir ? { dest_dir: destDir } : {}),
     resolved_via: candidates.length > 1 ? 'candidates' : 'path',
     tried,
@@ -108,13 +111,12 @@ async function probeCandidates(
 
 async function fetchResolved(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   remotePath: string,
   st: StatResult,
-  maxBytes?: number,
-  onProgress?: ProgressFn,
-  destDir?: string,
-): Promise<Omit<FetchResult, 'cache_root' | 'resolved_via' | 'tried'>> {
+  opts: FetchOptions,
+): Promise<Omit<FetchResult, 'project_dir' | 'resolved_via' | 'tried'>> {
   const rp = normalizeRemotePath(remotePath);
   if (!rp) {
     throw new SshError('INVALID_INPUT', `Remote path must be absolute: ${JSON.stringify(remotePath)}`);
@@ -125,7 +127,7 @@ async function fetchResolved(
     throw new SshError('INVALID_INPUT', `Remote path must reference a file, not a directory: ${displayPath}`);
   }
 
-  const limit = maxBytes ?? session.defaultMaxBytes;
+  const limit = opts.maxBytes ?? session.defaultMaxBytes;
   if (st.size != null && st.size > limit) {
     throw new SshError('TOO_LARGE', `Remote file is ${st.size} bytes, exceeding the limit of ${limit} bytes`, {
       host,
@@ -134,31 +136,32 @@ async function fetchResolved(
     });
   }
 
-  const hit = await cacheHit(session, host, displayPath, fileName, st, destDir);
+  const hit = await cacheHit(store, host, displayPath, fileName, st, opts.destDir);
   if (hit) return hit;
 
   const { tmpPath, actualSize, durationMs, resumed } = await downloadFile(
     session,
+    store,
     host,
     rp,
     fileName,
     limit,
     st.size ?? null,
-    onProgress,
+    opts.onProgress,
   );
 
   const sha = await sha256File(tmpPath);
-  const { localPath, metadata } = await session.store.importFile(tmpPath, {
+  const { localPath, metadata } = await store.importFile(tmpPath, {
     sha256: sha,
     target: host,
     remote_path: displayPath,
     size: actualSize,
     mtime: st.mtime ?? 0,
     fileName,
-  }, { destDir });
+  }, { destDir: opts.destDir });
   await fs.rm(path.dirname(tmpPath), { recursive: true, force: true }).catch(() => {});
   const dec = await maybeDecompress(
-    session,
+    store,
     localPath,
     fileName,
     host,
@@ -166,7 +169,7 @@ async function fetchResolved(
     st.mtime ?? 0,
     sha,
     actualSize,
-    destDir,
+    opts.destDir,
   );
   return {
     target: host,
@@ -190,14 +193,14 @@ async function fetchResolved(
  * (no download) and the index entry follows it.
  */
 async function cacheHit(
-  session: SshSession,
+  store: ArtifactStore,
   host: string,
   displayPath: string,
   fileName: string,
   st: StatResult,
   destDir?: string,
-): Promise<Omit<FetchResult, 'cache_root' | 'resolved_via' | 'tried'> | null> {
-  const entry = await session.store.lookup(host, displayPath);
+): Promise<Omit<FetchResult, 'project_dir' | 'resolved_via' | 'tried'> | null> {
+  const entry = await store.lookup(host, displayPath);
   if (
     !entry ||
     st.size == null ||
@@ -207,18 +210,18 @@ async function cacheHit(
   ) {
     return null;
   }
-  let existingRel = await session.store.hasArtifact(entry.sha256);
+  let existingRel = await store.hasArtifact(entry.sha256);
   if (!existingRel) return null;
   if (destDir !== undefined) {
-    const placed = await session.store.ensurePlacement(entry.sha256, fileName, destDir);
+    const placed = await store.ensurePlacement(entry.sha256, fileName, destDir);
     existingRel = placed;
     if (placed !== entry.src_path) {
-      await session.store.updateEntry(host, displayPath, (e) => {
+      await store.updateEntry(host, displayPath, (e) => {
         e.src_path = placed;
       });
     }
   }
-  const existing = path.join(session.store.root, existingRel);
+  const existing = path.join(store.root, existingRel);
   const base = {
     target: host,
     remote_path: displayPath,
@@ -228,14 +231,14 @@ async function cacheHit(
     ...(destDir ? { dest_dir: destDir } : {}),
   };
 
-  const meta = await session.store.readMetadata(entry.sha256);
+  const meta = await store.readMetadata(entry.sha256);
   const link = meta?.decompressed;
   if (link) {
     const dPathRel =
       destDir !== undefined
-        ? await session.store.ensurePlacement(link.sha256, link.file_name, destDir)
-        : await session.store.hasArtifact(link.sha256);
-    const dPath = dPathRel ? path.join(session.store.root, dPathRel) : undefined;
+        ? await store.ensurePlacement(link.sha256, link.file_name, destDir)
+        : await store.hasArtifact(link.sha256);
+    const dPath = dPathRel ? path.join(store.root, dPathRel) : undefined;
     if (dPath) {
       return {
         ...base,
@@ -251,7 +254,7 @@ async function cacheHit(
     }
   }
   const dec = await maybeDecompress(
-    session,
+    store,
     existing,
     fileName,
     host,
@@ -273,6 +276,7 @@ async function cacheHit(
 /** Resumable sftp download into a per host+path partial dir. */
 async function downloadFile(
   session: SshSession,
+  store: ArtifactStore,
   host: string,
   rp: RemotePath,
   fileName: string,
@@ -283,7 +287,7 @@ async function downloadFile(
   // Resumable download: the partial lives in a stable per host+path dir and
   // survives failed attempts (sftp `get -a` resumes it next time); it is
   // removed only after a verified import.
-  const partialDir = session.store.partialDir(host, rp.display);
+  const partialDir = store.partialDir(host, rp.display);
   await fs.mkdir(partialDir, { recursive: true });
   const tmpPath = path.join(partialDir, fileName);
   let resumed = false;
@@ -352,7 +356,7 @@ async function downloadFile(
  * decompression returns only the error field.
  */
 async function maybeDecompress(
-  session: SshSession,
+  store: ArtifactStore,
   compressedPath: string,
   fileName: string,
   host: string,
@@ -379,7 +383,7 @@ async function maybeDecompress(
   if (!spec) return null;
 
   const outName = fileName.replace(/\.(gz|xz|zst|bz2)$/i, '') || `${fileName}.out`;
-  const tmp = await session.store.tmpFile('dec');
+  const tmp = await store.tmpFile('dec');
   try {
     const timeoutMs = envInt('RE_SSH_UTIL_DECOMPRESS_TIMEOUT_MS', 180_000, 1000, 24 * 3600 * 1000);
     const maxDecompressed = envInt(
@@ -400,7 +404,7 @@ async function maybeDecompress(
     }
     const dstat = await fs.stat(tmp);
     const dsha = await sha256File(tmp);
-    const { localPath: dPath } = await session.store.importFile(
+    const { localPath: dPath } = await store.importFile(
       tmp,
       {
         sha256: dsha,
@@ -412,8 +416,8 @@ async function maybeDecompress(
       },
       { updateIndex: false, destDir },
     );
-    await session.store.setDerivedFrom(dsha, { sha256: compressedSha, file_name: fileName });
-    await session.store.setDecompressed(compressedSha, { sha256: dsha, file_name: outName });
+    await store.setDerivedFrom(dsha, { sha256: compressedSha, file_name: fileName });
+    await store.setDecompressed(compressedSha, { sha256: dsha, file_name: outName });
     return {
       local_path: dPath,
       sha256: dsha,

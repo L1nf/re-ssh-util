@@ -1,15 +1,18 @@
 ---
-description: Download a remote file into the local artifact cache
-argument-hint: <ssh-host> <remote-path> [candidate-path...]
+description: Download a remote file into the project's src/
+argument-hint: <project-dir> <ssh-host> <remote-path> [candidate-path...]
 ---
 
 # re-ssh fetch
 
-Parse `$ARGUMENTS` as `<ssh-host> <remote-path> [candidate-path...] [--to <dir>]`.
+Parse `$ARGUMENTS` as `<project-dir> <ssh-host> <remote-path> [candidate-path...] [--to <dir>]`.
+`project-dir` is the absolute local project path: downloads land under its
+`src/`, the cache and index under its `.re-ssh-util/`. There is no default.
 
-- One path → call `ssh_fetch` with `{ host, path }`.
-- Several paths → `{ host, candidates: [...] }`; the first existing candidate wins.
+- One path → call `ssh_fetch` with `{ project_dir, host, path }`.
+- Several paths → `{ project_dir, host, candidates: [...] }`; the first existing candidate wins.
 - `--to <dir>` → add `dest_dir`, a subdirectory under `src/` (e.g. `targets`).
 
-Report `local_path`, `sha256`, `size`, `cache_hit`, `dest_dir`, `resolved_via`, `tried` and
-decompression fields. The downloaded file is an analysis input.
+Report `project_dir`, `local_path`, `sha256`, `size`, `cache_hit`, `dest_dir`,
+`resolved_via`, `tried` and decompression fields. The downloaded file is an
+analysis input.
