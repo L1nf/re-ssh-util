@@ -6,11 +6,10 @@ import path from 'node:path';
  * Workspace layout (relative to the data root, default: current working
  * directory):
  *
- *   src/    downloaded originals + their .i64 databases + decompressed copies
- *   analysis/   agent-managed intermediate analysis artifacts (categorized)
- *   report/     agent-managed current findings (no dates/timestamps)
+ *   src/    downloaded originals + decompressed copies; ssh_fetch dest_dir
+ *           selects a subdirectory under src/
  *   .re-ssh-util/      internal state: index, per-artifact metadata, partial
- *                      downloads, sockets, scratch — not user-facing
+ *                      downloads, sockets, scratch, audit.jsonl
  *
  * Originals are placed at src/<name>; the same content from another origin
  * dedupes onto the same file, and a different file with a colliding name
@@ -29,11 +28,9 @@ interface IndexFile {
   version: 2;
   entries: Record<string, Record<string, IndexEntry>>;
   by_sha: Record<string, string[]>;
-  /** src/<name> -> sha256, derived from by_sha and rebuilt when absent. */
-  by_path?: Record<string, string>;
+  /** src/<name> -> sha256; derived from by_sha, never persisted. */
+  by_path: Record<string, string>;
 }
-
-export type AnalysisState = 'fetched' | 'opened' | 'analyzed';
 
 export interface ArtifactMetadata {
   sha256: string;
@@ -44,11 +41,20 @@ export interface ArtifactMetadata {
   target: string;
   remote_path: string;
   file_name: string;
-  analysis_state: AnalysisState;
   /** Set on a compressed artifact: where its decompressed copy lives. */
   decompressed?: { sha256: string; file_name: string };
   /** Set on a decompressed artifact: which compressed artifact produced it. */
   derived_from?: { sha256: string; file_name: string };
+}
+
+/** Provenance of one imported file; the index entry is derived from it. */
+interface ImportMeta {
+  sha256: string;
+  target: string;
+  remote_path: string;
+  size: number;
+  mtime: number;
+  fileName: string;
 }
 
 const INTERNAL_DIR = '.re-ssh-util';
@@ -60,15 +66,15 @@ export function defaultDataRoot(): string {
 export class ArtifactStore {
   readonly root: string;
   readonly srcDir: string;
-  readonly analysisDir: string;
-  readonly reportDir: string;
   readonly internals: string;
+  readonly auditPath: string;
   private readonly metaDir: string;
   private readonly tmpDir: string;
   private readonly indexPath: string;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private metaQueue: Promise<unknown> = Promise.resolve();
   private importQueue: Promise<unknown> = Promise.resolve();
+  private auditQueue: Promise<unknown> = Promise.resolve();
   /** Parsed index keyed by (mtime, size); invalidated on every write. */
   private indexCache: { mtimeMs: number; size: number; idx: IndexFile } | null = null;
   /** Memoized so repeated imports do not re-run mkdir + tmp sweeping. */
@@ -77,9 +83,8 @@ export class ArtifactStore {
   constructor(root?: string) {
     this.root = root ?? defaultDataRoot();
     this.srcDir = path.join(this.root, 'src');
-    this.analysisDir = path.join(this.root, 'analysis');
-    this.reportDir = path.join(this.root, 'report');
     this.internals = path.join(this.root, INTERNAL_DIR);
+    this.auditPath = path.join(this.internals, 'audit.jsonl');
     this.metaDir = path.join(this.internals, 'meta');
     this.tmpDir = path.join(this.internals, 'tmp');
     this.indexPath = path.join(this.internals, 'index.json');
@@ -104,6 +109,19 @@ export class ArtifactStore {
   /** Where the ssh ControlMaster sockets live. */
   get socketsDir(): string {
     return path.join(this.internals, 'sockets');
+  }
+
+  /**
+   * Append one audit record. Audit is best-effort: a write failure never
+   * fails the operation that is being recorded.
+   */
+  appendAudit(entry: Record<string, unknown>): Promise<void> {
+    const task = this.auditQueue.then(async () => {
+      await this.init();
+      await fs.appendFile(this.auditPath, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n');
+    });
+    this.auditQueue = task.catch(() => {});
+    return task.catch(() => {});
   }
 
   private async sweepStaleTmp(maxAgeMs = 24 * 3600 * 1000): Promise<void> {
@@ -148,7 +166,7 @@ export class ArtifactStore {
     try {
       const parsed = JSON.parse(raw) as IndexFile;
       if (parsed && parsed.version === 2 && parsed.entries && parsed.by_sha) {
-        if (!parsed.by_path) parsed.by_path = byPathFrom(parsed.by_sha);
+        parsed.by_path = byPathFrom(parsed.by_sha);
         if (!opts.fresh) this.indexCache = { mtimeMs: st.mtimeMs, size: st.size, idx: parsed };
         return parsed;
       }
@@ -167,9 +185,9 @@ export class ArtifactStore {
     const task = this.writeQueue.then(async () => {
       const idx = await this.readIndex({ fresh: true });
       await mutate(idx);
-      idx.by_path = byPathFrom(idx.by_sha);
       const tmp = `${this.indexPath}.tmp-${randomUUID()}`;
-      await fs.writeFile(tmp, JSON.stringify(idx, null, 2) + '\n', 'utf8');
+      const { by_path: _derived, ...persisted } = idx;
+      await fs.writeFile(tmp, JSON.stringify(persisted, null, 2) + '\n', 'utf8');
       await fs.rename(tmp, this.indexPath);
       this.indexCache = null;
     });
@@ -180,6 +198,14 @@ export class ArtifactStore {
   async lookup(host: string, remotePath: string): Promise<IndexEntry | undefined> {
     const idx = await this.readIndex();
     return idx.entries[host]?.[remotePath];
+  }
+
+  /** Mutate the index entry of one host+remote path (e.g. after relocating a copy). */
+  async updateEntry(host: string, remotePath: string, mutate: (entry: IndexEntry) => void): Promise<void> {
+    await this.writeIndex((idx) => {
+      const entry = idx.entries[host]?.[remotePath];
+      if (entry) mutate(entry);
+    });
   }
 
   /** Local path of the cached copy of `sha256`, when it still exists on disk. */
@@ -213,12 +239,6 @@ export class ArtifactStore {
     return sha ? this.readMetadata(sha) : undefined;
   }
 
-  async setAnalysisState(sha256: string, state: AnalysisState): Promise<void> {
-    await this.updateMetadata(sha256, (meta) => {
-      meta.analysis_state = state;
-    });
-  }
-
   async setDecompressed(sha256: string, link: { sha256: string; file_name: string }): Promise<void> {
     await this.updateMetadata(sha256, (meta) => {
       meta.decompressed = link;
@@ -236,12 +256,16 @@ export class ArtifactStore {
       const meta = await this.readMetadata(sha256);
       if (!meta) return;
       mutate(meta);
-      const tmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
-      await fs.writeFile(tmp, JSON.stringify(meta, null, 2) + '\n', 'utf8');
-      await fs.rename(tmp, path.join(this.metaDir, `${sha256}.json`));
+      await this.writeMetadata(sha256, meta);
     });
     this.metaQueue = task.catch(() => {});
     await task;
+  }
+
+  private async writeMetadata(sha256: string, meta: ArtifactMetadata): Promise<void> {
+    const tmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
+    await fs.writeFile(tmp, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+    await fs.rename(tmp, path.join(this.metaDir, `${sha256}.json`));
   }
 
   /** A fresh scratch file under <internals>/tmp/ for intermediate work. */
@@ -257,15 +281,18 @@ export class ArtifactStore {
   }
 
   /**
-   * Choose the src/ path for a new artifact: reuse an existing copy of the
-   * same content only when it already carries this file name (src mirrors
-   * what was requested); a colliding different content takes
-   * src/<name>.<sha8>. Returns the workspace-relative path.
+   * Choose the src/[/dest_dir] path for an artifact: reuse an existing copy
+   * of the same content when it already carries this file name in that
+   * directory; a colliding different content takes <name>.<sha8>. Returns
+   * the workspace-relative path.
    */
-  private async place(fileName: string, sha256: string): Promise<string> {
+  private async place(fileName: string, sha256: string, destDir?: string): Promise<string> {
     const idx = await this.readIndex();
+    const dir = destDir ? `src/${destDir}` : 'src';
+    const sha8 = sha256.slice(0, 8);
+    const sameName = new RegExp(`^${escapeRegExp(fileName)}(?:\\.${sha8}(?:-\\d+)?)?$`);
     for (const known of idx.by_sha[sha256] ?? []) {
-      if (path.basename(known) === fileName) {
+      if (path.dirname(known) === dir && sameName.test(path.basename(known))) {
         try {
           await fs.access(path.join(this.root, known));
           return known;
@@ -274,12 +301,12 @@ export class ArtifactStore {
         }
       }
     }
-    let rel = `src/${fileName}`;
+    let rel = `${dir}/${fileName}`;
     if (await exists(path.join(this.root, rel))) {
-      rel = `src/${fileName}.${sha256.slice(0, 8)}`;
+      rel = `${dir}/${fileName}.${sha8}`;
       let n = 2;
       while (await exists(path.join(this.root, rel))) {
-        rel = `src/${fileName}.${sha256.slice(0, 8)}-${n++}`;
+        rel = `${dir}/${fileName}.${sha8}-${n++}`;
       }
     }
     return rel;
@@ -287,15 +314,8 @@ export class ArtifactStore {
 
   async importFile(
     tmpPath: string,
-    meta: {
-      sha256: string;
-      target: string;
-      remote_path: string;
-      size: number;
-      mtime: number;
-      fileName: string;
-    },
-    opts: { updateIndex?: boolean } = {},
+    meta: ImportMeta,
+    opts: { updateIndex?: boolean; destDir?: string } = {},
   ): Promise<{ localPath: string; metadata: ArtifactMetadata }> {
     const task = this.importQueue.then(() => this.importFileUnlocked(tmpPath, meta, opts));
     this.importQueue = task.catch(() => {});
@@ -304,18 +324,11 @@ export class ArtifactStore {
 
   private async importFileUnlocked(
     tmpPath: string,
-    meta: {
-      sha256: string;
-      target: string;
-      remote_path: string;
-      size: number;
-      mtime: number;
-      fileName: string;
-    },
-    opts: { updateIndex?: boolean },
+    meta: ImportMeta,
+    opts: { updateIndex?: boolean; destDir?: string },
   ): Promise<{ localPath: string; metadata: ArtifactMetadata }> {
     await this.init();
-    const rel = await this.place(meta.fileName, meta.sha256);
+    const rel = await this.place(meta.fileName, meta.sha256, opts.destDir);
     const localPath = path.join(this.root, rel);
     await fs.mkdir(path.dirname(localPath), { recursive: true });
     try {
@@ -334,13 +347,8 @@ export class ArtifactStore {
       target: meta.target,
       remote_path: meta.remote_path,
       file_name: meta.fileName,
-      analysis_state: 'fetched',
     };
-    const metaTask = this.metaQueue.then(async () => {
-      const metaTmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
-      await fs.writeFile(metaTmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
-      await fs.rename(metaTmp, path.join(this.metaDir, `${meta.sha256}.json`));
-    });
+    const metaTask = this.metaQueue.then(() => this.writeMetadata(meta.sha256, record));
     this.metaQueue = metaTask.catch(() => {});
     await metaTask;
 
@@ -359,6 +367,28 @@ export class ArtifactStore {
       }
     });
     return { localPath, metadata: record };
+  }
+
+  /**
+   * Make sure a copy of `sha256` named `fileName` exists under src/[/dest_dir],
+   * copying it from any existing location when needed. Returns the
+   * workspace-relative path of that copy.
+   */
+  async ensurePlacement(sha256: string, fileName: string, destDir?: string): Promise<string> {
+    await this.init();
+    const rel = await this.place(fileName, sha256, destDir);
+    const target = path.join(this.root, rel);
+    if (await exists(target)) return rel;
+    const sourceRel = await this.hasArtifact(sha256);
+    if (!sourceRel) throw new Error(`artifact ${sha256} is not on disk`);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.copyFile(path.join(this.root, sourceRel), target);
+    await this.writeIndex((idx) => {
+      const known = idx.by_sha[sha256] ?? [];
+      if (!known.includes(rel)) known.push(rel);
+      idx.by_sha[sha256] = known;
+    });
+    return rel;
   }
 }
 
@@ -385,4 +415,8 @@ function randomKey(s: string): string {
     h = Math.imul(h, 0x01000193) >>> 0;
   }
   return h.toString(16).padStart(8, '0');
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

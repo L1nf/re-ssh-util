@@ -2,18 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { mapLimit } from '../util/async.js';
 import { detectCompression, decompressToFile } from '../util/decompress.js';
-import { SshError, assertHost, assertRemotePath, excerpt } from '../util/errors.js';
-import { normalizeRemotePath, type RemotePath } from '../util/paths.js';
+import { SshError } from '../util/errors.js';
+import { normalizeDestDir, normalizeRemotePath, type RemotePath } from '../util/paths.js';
 import { run } from '../util/run.js';
 import { sha256File } from '../util/sha256.js';
+import { sftpQuote } from '../util/shell.js';
 import { stat, statMany } from './query.js';
 import { envInt, type SshSession } from './session.js';
 import type { FetchResult, ProgressFn, StatResult } from './types.js';
-
-/** Quote a path for an OpenSSH sftp batch command (double-quote wrapping). */
-export function sftpQuote(s: string): string {
-  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
 
 /**
  * Fetch a remote file. `remotePathOrCandidates` is either one absolute path
@@ -21,6 +17,7 @@ export function sftpQuote(s: string): string {
  * batched ssh_stat round-trip per path kind and the first existing file in
  * list order wins.
  * Missing candidates fall through, any other error fails fast.
+ * `destDir` places the artifact under src/<destDir>/ instead of src/.
  */
 export async function fetchFile(
   session: SshSession,
@@ -29,13 +26,13 @@ export async function fetchFile(
   maxBytes?: number,
   onProgress?: ProgressFn,
   knownStat?: StatResult,
+  rawDestDir?: string,
 ): Promise<FetchResult> {
-  assertHost(host);
   session.checkHost(host);
+  const destDir = normalizeDestDir(rawDestDir);
   const candidates = Array.isArray(remotePathOrCandidates)
     ? remotePathOrCandidates
     : [remotePathOrCandidates];
-  for (const p of candidates) assertRemotePath(p);
 
   const probeErrors: unknown[] = [];
   // A caller that just batched-stat'ed the path (fetchDir) can hand the
@@ -69,10 +66,11 @@ export async function fetchFile(
     });
   }
 
-  const result = await fetchResolved(session, host, chosen.path, chosen.stat, maxBytes, onProgress);
+  const result = await fetchResolved(session, host, chosen.path, chosen.stat, maxBytes, onProgress, destDir);
   return {
     ...result,
     cache_root: session.store.root,
+    ...(destDir ? { dest_dir: destDir } : {}),
     resolved_via: candidates.length > 1 ? 'candidates' : 'path',
     tried,
   };
@@ -115,6 +113,7 @@ async function fetchResolved(
   st: StatResult,
   maxBytes?: number,
   onProgress?: ProgressFn,
+  destDir?: string,
 ): Promise<Omit<FetchResult, 'cache_root' | 'resolved_via' | 'tried'>> {
   const rp = normalizeRemotePath(remotePath);
   if (!rp) {
@@ -135,7 +134,7 @@ async function fetchResolved(
     });
   }
 
-  const hit = await cacheHit(session, host, displayPath, fileName, st);
+  const hit = await cacheHit(session, host, displayPath, fileName, st, destDir);
   if (hit) return hit;
 
   const { tmpPath, actualSize, durationMs, resumed } = await downloadFile(
@@ -156,7 +155,7 @@ async function fetchResolved(
     size: actualSize,
     mtime: st.mtime ?? 0,
     fileName,
-  });
+  }, { destDir });
   await fs.rm(path.dirname(tmpPath), { recursive: true, force: true }).catch(() => {});
   const dec = await maybeDecompress(
     session,
@@ -167,6 +166,7 @@ async function fetchResolved(
     st.mtime ?? 0,
     sha,
     actualSize,
+    destDir,
   );
   return {
     target: host,
@@ -184,13 +184,18 @@ async function fetchResolved(
   };
 }
 
-/** Return a cached fetch result when size+mtime still match, else null. */
+/**
+ * Return a cached fetch result when size+mtime still match, else null. With a
+ * dest_dir, a copy that lives elsewhere under src/ is copied into place
+ * (no download) and the index entry follows it.
+ */
 async function cacheHit(
   session: SshSession,
   host: string,
   displayPath: string,
   fileName: string,
   st: StatResult,
+  destDir?: string,
 ): Promise<Omit<FetchResult, 'cache_root' | 'resolved_via' | 'tried'> | null> {
   const entry = await session.store.lookup(host, displayPath);
   if (
@@ -202,25 +207,41 @@ async function cacheHit(
   ) {
     return null;
   }
-  const existingRel = await session.store.hasArtifact(entry.sha256);
-  const existing = existingRel ? path.join(session.store.root, existingRel) : undefined;
-  if (!existing) return null;
+  let existingRel = await session.store.hasArtifact(entry.sha256);
+  if (!existingRel) return null;
+  if (destDir !== undefined) {
+    const placed = await session.store.ensurePlacement(entry.sha256, fileName, destDir);
+    existingRel = placed;
+    if (placed !== entry.src_path) {
+      await session.store.updateEntry(host, displayPath, (e) => {
+        e.src_path = placed;
+      });
+    }
+  }
+  const existing = path.join(session.store.root, existingRel);
+  const base = {
+    target: host,
+    remote_path: displayPath,
+    cache_hit: true as const,
+    remote_mtime: st.mtime,
+    fetched_at: entry.fetched_at,
+    ...(destDir ? { dest_dir: destDir } : {}),
+  };
 
   const meta = await session.store.readMetadata(entry.sha256);
   const link = meta?.decompressed;
   if (link) {
-    const dPathRel = await session.store.hasArtifact(link.sha256);
+    const dPathRel =
+      destDir !== undefined
+        ? await session.store.ensurePlacement(link.sha256, link.file_name, destDir)
+        : await session.store.hasArtifact(link.sha256);
     const dPath = dPathRel ? path.join(session.store.root, dPathRel) : undefined;
     if (dPath) {
       return {
-        target: host,
-        remote_path: displayPath,
+        ...base,
         local_path: dPath,
         sha256: link.sha256,
         size: (await fs.stat(dPath)).size,
-        cache_hit: true,
-        remote_mtime: st.mtime,
-        fetched_at: entry.fetched_at,
         decompressed: true,
         decompress_format: (meta?.file_name ?? fileName).match(/\.(gz|xz|zst|bz2)$/i)?.[1],
         compressed_local_path: existing,
@@ -238,16 +259,13 @@ async function cacheHit(
     st.mtime ?? 0,
     entry.sha256,
     entry.size,
+    destDir,
   );
   return {
-    target: host,
-    remote_path: displayPath,
+    ...base,
     local_path: existing,
     sha256: entry.sha256,
     size: entry.size,
-    cache_hit: true,
-    remote_mtime: st.mtime,
-    fetched_at: entry.fetched_at,
     ...(dec ?? {}),
   };
 }
@@ -296,32 +314,13 @@ async function downloadFile(
 
   try {
     const batch = `get -a ${sftpQuote(rp.sftp)} ${sftpQuote(tmpPath)}\n`;
-    const res = await run(session.sftpBin, [...session.baseArgs, '-b', '-', host], {
-      input: batch,
-      timeoutMs: session.fetchTimeoutMs,
-    });
-    if (res.timedOut) {
-      throw new SshError('TIMEOUT', `Download from ${host} timed out`, { host, remote_path: rp.display });
-    }
-    if (res.code !== 0) {
-      const err = excerpt(res.stderr);
-      if (/not found|no such file/i.test(err)) {
-        throw new SshError('REMOTE_NOT_FOUND', `Remote file not found: ${rp.display}`, {
-          host,
-          stderr: err,
-        });
-      }
-      if (/permission denied/i.test(err)) {
-        throw new SshError('PERMISSION_DENIED', `Permission denied downloading ${rp.display}`, {
-          host,
-          stderr: err,
-        });
-      }
-      throw new SshError('SFTP_ERROR', `sftp failed to download ${rp.display} from ${host}`, {
-        host,
-        stderr: err,
-      });
-    }
+    const res = await session.withSftp(host, () =>
+      run(session.sftpBin, [...session.baseArgs, '-b', '-', host], {
+        input: batch,
+        timeoutMs: session.fetchTimeoutMs,
+      }),
+    );
+    if (res.timedOut || res.code !== 0) throw session.sftpFailure(host, res, `download ${rp.display}`);
 
     const actual = await fs.stat(tmpPath);
     if (actual.size > limit) {
@@ -361,6 +360,7 @@ async function maybeDecompress(
   mtime: number,
   compressedSha: string,
   compressedSize: number,
+  destDir?: string,
 ): Promise<Partial<FetchResult> | null> {
   if (process.env.RE_SSH_UTIL_NO_DECOMPRESS === '1') return null;
   let spec;
@@ -410,7 +410,7 @@ async function maybeDecompress(
         mtime,
         fileName: outName,
       },
-      { updateIndex: false },
+      { updateIndex: false, destDir },
     );
     await session.store.setDerivedFrom(dsha, { sha256: compressedSha, file_name: fileName });
     await session.store.setDecompressed(compressedSha, { sha256: dsha, file_name: outName });

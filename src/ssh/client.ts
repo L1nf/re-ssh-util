@@ -1,54 +1,43 @@
 import type { ArtifactStore } from '../cache/store.js';
 import { fetchDeps as runFetchDeps, fetchDir as runFetchDir, resolveSymbol as runResolveSymbol } from './deps-runner.js';
+import { execRemote } from './exec.js';
 import { fetchFile } from './fetch.js';
+import { hashMany } from './hash.js';
+import { pushDir as runPushDir, pushFile } from './push.js';
 import * as query from './query.js';
 import { SshSession } from './session.js';
 import type {
   DepsResult,
+  DepsOptions,
   DirFetchOptions,
   DirFetchResult,
+  ExecOptions,
+  ExecResult,
   FetchResult,
   FindOptions,
   FindResult,
   GrepOptions,
   GrepResult,
+  HashAlgorithm,
+  HashResult,
   ListResult,
+  ListOptions,
   ProbeResult,
   ProgressFn,
+  PushDirOptions,
+  PushDirResult,
+  PushOptions,
+  PushResult,
   ResolveResult,
   SshClientOptions,
   StatResult,
 } from './types.js';
-
-export type {
-  DepFetchEntry,
-  DepsResult,
-  DirFetchEntry,
-  DirFetchOptions,
-  DirFetchResult,
-  FetchResult,
-  FileType,
-  FindOptions,
-  FindResult,
-  GrepOptions,
-  GrepResult,
-  ListEntry,
-  ListResult,
-  ProbeResult,
-  ProgressFn,
-  ResolveResult,
-  SshClientOptions,
-  StatResult,
-  SymbolResolution,
-} from './types.js';
-
-export { sftpQuote } from './fetch.js';
 
 /**
  * Host-facing facade over the ssh modules: transport/session, read-only
- * queries, artifact fetch and dependency closure. The public surface is the
- * nine MCP tools plus statMany; behavior lives in the sibling modules so
- * each can be tested and evolved independently.
+ * queries, remote execution, uploads, artifact fetch and dependency closure.
+ * The public surface is the MCP tools; behavior lives in the
+ * sibling modules so each can be tested and evolved independently.
  */
 export class SshClient {
   private readonly session: SshSession;
@@ -65,12 +54,8 @@ export class SshClient {
     return query.stat(this.session, host, remotePath);
   }
 
-  statMany(host: string, remotePaths: string[]): Promise<Array<StatResult | null>> {
-    return query.statMany(this.session, host, remotePaths);
-  }
-
-  list(host: string, remotePath: string): Promise<ListResult> {
-    return query.list(this.session, host, remotePath);
+  list(host: string, remotePath: string, opts: ListOptions = {}): Promise<ListResult> {
+    return query.list(this.session, host, remotePath, opts);
   }
 
   find(host: string, remotePath: string, opts: FindOptions = {}): Promise<FindResult> {
@@ -84,16 +69,39 @@ export class SshClient {
   fetch(
     host: string,
     remotePathOrCandidates: string | string[],
-    maxBytes?: number,
-    onProgress?: ProgressFn,
+    opts: { maxBytes?: number; destDir?: string; onProgress?: ProgressFn } = {},
   ): Promise<FetchResult> {
-    return fetchFile(this.session, host, remotePathOrCandidates, maxBytes, onProgress);
+    return fetchFile(
+      this.session,
+      host,
+      remotePathOrCandidates,
+      opts.maxBytes,
+      opts.onProgress,
+      undefined,
+      opts.destDir,
+    );
+  }
+
+  exec(host: string, command: string, opts: ExecOptions = {}): Promise<ExecResult> {
+    return execRemote(this.session, host, command, opts);
+  }
+
+  push(host: string, localPath: string, remotePath: string, opts: PushOptions = {}): Promise<PushResult> {
+    return pushFile(this.session, host, localPath, remotePath, opts);
+  }
+
+  pushDir(host: string, localDir: string, remoteDir: string, opts: PushDirOptions = {}): Promise<PushDirResult> {
+    return runPushDir(this.session, host, localDir, remoteDir, opts);
+  }
+
+  hash(host: string, paths: string[], algorithm: HashAlgorithm = 'sha256', timeoutS?: number): Promise<HashResult> {
+    return hashMany(this.session, host, paths, algorithm, timeoutS);
   }
 
   fetchDeps(
     host: string,
     localPath: string,
-    opts: { extraDirs?: string[]; skip?: string[]; maxBytes?: number; maxDepth?: number } = {},
+    opts: DepsOptions = {},
   ): Promise<DepsResult> {
     return runFetchDeps(this.session, host, localPath, opts);
   }
@@ -106,7 +114,7 @@ export class SshClient {
     host: string,
     localPath: string,
     symbols: string[],
-    opts: { skip?: string[]; extraDirs?: string[]; maxBytes?: number; maxDepth?: number } = {},
+    opts: DepsOptions = {},
   ): Promise<ResolveResult> {
     return runResolveSymbol(this.session, host, localPath, symbols, opts);
   }

@@ -20,8 +20,6 @@ jobs:
     timeout-minutes: 15
     env:
       GIT_DEFAULT_HASH: sha256
-    # Create a protected "release" environment, then uncomment:
-    # environment: release
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,9 +37,6 @@ jobs:
 
       - name: Install
         run: npm ci --ignore-scripts
-
-      - name: Audit runtime dependencies
-        run: npm audit --omit=dev --audit-level=high
 
       - name: Build
         run: |

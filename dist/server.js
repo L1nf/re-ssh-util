@@ -3261,8 +3261,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path6) {
-      let input = path6;
+    function removeDotSegments(path7) {
+      let input = path7;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3336,11 +3336,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path6) {
-      if (path6 === "" || path6[0] === "/") {
-        return removeDotSegments(path6);
+    function removeDotSegmentsRelative(path7) {
+      if (path7 === "" || path7[0] === "/") {
+        return removeDotSegments(path7);
       }
-      const segments = path6.split("/");
+      const segments = path7.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3703,8 +3703,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
+        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7241,12 +7241,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list2, fs7, exportName) {
+    function addFormats(ajv, list2, fs8, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list2)
-        ajv.addFormat(f, fs7[f]);
+        ajv.addFormat(f, fs8[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7732,8 +7732,8 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path6, errorMaps, issueData } = params;
-  const fullPath = [...path6, ...issueData.path || []];
+  const { data, path: path7, errorMaps, issueData } = params;
+  const fullPath = [...path7, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -7849,11 +7849,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path6, key) {
+  constructor(parent, value, path7, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path6;
+    this._path = path7;
     this._key = key;
   }
   get path() {
@@ -11490,10 +11490,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path6) {
-  if (!path6)
+function getElementAtPath(obj, path7) {
+  if (!path7)
     return obj;
-  return path6.reduce((acc, key) => acc?.[key], obj);
+  return path7.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -11813,11 +11813,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path6, issues) {
+function prefixIssues(path7, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path6);
+    iss.path.unshift(path7);
     return iss;
   });
 }
@@ -15228,11 +15228,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path6) {
-  if (path6.length === 0) {
+function getDotPath(path7) {
+  if (path7.length === 0) {
     return "object root";
   }
-  return path6.reduce((acc, seg, index) => {
+  return path7.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -21553,7 +21553,7 @@ var StdioServerTransport = class {
 
 // src/mcp/server.ts
 import { fileURLToPath } from "node:url";
-import path5 from "node:path";
+import path6 from "node:path";
 
 // src/cache/store.ts
 import { randomUUID } from "node:crypto";
@@ -21566,15 +21566,15 @@ function defaultDataRoot() {
 var ArtifactStore = class {
   root;
   srcDir;
-  analysisDir;
-  reportDir;
   internals;
+  auditPath;
   metaDir;
   tmpDir;
   indexPath;
   writeQueue = Promise.resolve();
   metaQueue = Promise.resolve();
   importQueue = Promise.resolve();
+  auditQueue = Promise.resolve();
   /** Parsed index keyed by (mtime, size); invalidated on every write. */
   indexCache = null;
   /** Memoized so repeated imports do not re-run mkdir + tmp sweeping. */
@@ -21582,9 +21582,8 @@ var ArtifactStore = class {
   constructor(root) {
     this.root = root ?? defaultDataRoot();
     this.srcDir = path.join(this.root, "src");
-    this.analysisDir = path.join(this.root, "analysis");
-    this.reportDir = path.join(this.root, "report");
     this.internals = path.join(this.root, INTERNAL_DIR);
+    this.auditPath = path.join(this.internals, "audit.jsonl");
     this.metaDir = path.join(this.internals, "meta");
     this.tmpDir = path.join(this.internals, "tmp");
     this.indexPath = path.join(this.internals, "index.json");
@@ -21607,6 +21606,20 @@ var ArtifactStore = class {
   /** Where the ssh ControlMaster sockets live. */
   get socketsDir() {
     return path.join(this.internals, "sockets");
+  }
+  /**
+   * Append one audit record. Audit is best-effort: a write failure never
+   * fails the operation that is being recorded.
+   */
+  appendAudit(entry) {
+    const task = this.auditQueue.then(async () => {
+      await this.init();
+      await fs.appendFile(this.auditPath, JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry }) + "\n");
+    });
+    this.auditQueue = task.catch(() => {
+    });
+    return task.catch(() => {
+    });
   }
   async sweepStaleTmp(maxAgeMs = 24 * 3600 * 1e3) {
     const entries = await fs.readdir(this.tmpDir, { withFileTypes: true }).catch(() => []);
@@ -21649,7 +21662,7 @@ var ArtifactStore = class {
     try {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.version === 2 && parsed.entries && parsed.by_sha) {
-        if (!parsed.by_path) parsed.by_path = byPathFrom(parsed.by_sha);
+        parsed.by_path = byPathFrom(parsed.by_sha);
         if (!opts.fresh) this.indexCache = { mtimeMs: st.mtimeMs, size: st.size, idx: parsed };
         return parsed;
       }
@@ -21666,9 +21679,9 @@ var ArtifactStore = class {
     const task = this.writeQueue.then(async () => {
       const idx = await this.readIndex({ fresh: true });
       await mutate(idx);
-      idx.by_path = byPathFrom(idx.by_sha);
       const tmp = `${this.indexPath}.tmp-${randomUUID()}`;
-      await fs.writeFile(tmp, JSON.stringify(idx, null, 2) + "\n", "utf8");
+      const { by_path: _derived, ...persisted } = idx;
+      await fs.writeFile(tmp, JSON.stringify(persisted, null, 2) + "\n", "utf8");
       await fs.rename(tmp, this.indexPath);
       this.indexCache = null;
     });
@@ -21679,6 +21692,13 @@ var ArtifactStore = class {
   async lookup(host, remotePath) {
     const idx = await this.readIndex();
     return idx.entries[host]?.[remotePath];
+  }
+  /** Mutate the index entry of one host+remote path (e.g. after relocating a copy). */
+  async updateEntry(host, remotePath, mutate) {
+    await this.writeIndex((idx) => {
+      const entry = idx.entries[host]?.[remotePath];
+      if (entry) mutate(entry);
+    });
   }
   /** Local path of the cached copy of `sha256`, when it still exists on disk. */
   async hasArtifact(sha256) {
@@ -21707,11 +21727,6 @@ var ArtifactStore = class {
     const sha = idx.by_path?.[rel];
     return sha ? this.readMetadata(sha) : void 0;
   }
-  async setAnalysisState(sha256, state) {
-    await this.updateMetadata(sha256, (meta) => {
-      meta.analysis_state = state;
-    });
-  }
   async setDecompressed(sha256, link) {
     await this.updateMetadata(sha256, (meta) => {
       meta.decompressed = link;
@@ -21727,13 +21742,16 @@ var ArtifactStore = class {
       const meta = await this.readMetadata(sha256);
       if (!meta) return;
       mutate(meta);
-      const tmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
-      await fs.writeFile(tmp, JSON.stringify(meta, null, 2) + "\n", "utf8");
-      await fs.rename(tmp, path.join(this.metaDir, `${sha256}.json`));
+      await this.writeMetadata(sha256, meta);
     });
     this.metaQueue = task.catch(() => {
     });
     await task;
+  }
+  async writeMetadata(sha256, meta) {
+    const tmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
+    await fs.writeFile(tmp, JSON.stringify(meta, null, 2) + "\n", "utf8");
+    await fs.rename(tmp, path.join(this.metaDir, `${sha256}.json`));
   }
   /** A fresh scratch file under <internals>/tmp/ for intermediate work. */
   async tmpFile(prefix) {
@@ -21746,15 +21764,18 @@ var ArtifactStore = class {
     return path.join(this.tmpDir, `partial-${key}`);
   }
   /**
-   * Choose the src/ path for a new artifact: reuse an existing copy of the
-   * same content only when it already carries this file name (src mirrors
-   * what was requested); a colliding different content takes
-   * src/<name>.<sha8>. Returns the workspace-relative path.
+   * Choose the src/[/dest_dir] path for an artifact: reuse an existing copy
+   * of the same content when it already carries this file name in that
+   * directory; a colliding different content takes <name>.<sha8>. Returns
+   * the workspace-relative path.
    */
-  async place(fileName, sha256) {
+  async place(fileName, sha256, destDir) {
     const idx = await this.readIndex();
+    const dir = destDir ? `src/${destDir}` : "src";
+    const sha8 = sha256.slice(0, 8);
+    const sameName = new RegExp(`^${escapeRegExp(fileName)}(?:\\.${sha8}(?:-\\d+)?)?$`);
     for (const known of idx.by_sha[sha256] ?? []) {
-      if (path.basename(known) === fileName) {
+      if (path.dirname(known) === dir && sameName.test(path.basename(known))) {
         try {
           await fs.access(path.join(this.root, known));
           return known;
@@ -21762,12 +21783,12 @@ var ArtifactStore = class {
         }
       }
     }
-    let rel = `src/${fileName}`;
+    let rel = `${dir}/${fileName}`;
     if (await exists(path.join(this.root, rel))) {
-      rel = `src/${fileName}.${sha256.slice(0, 8)}`;
+      rel = `${dir}/${fileName}.${sha8}`;
       let n = 2;
       while (await exists(path.join(this.root, rel))) {
-        rel = `src/${fileName}.${sha256.slice(0, 8)}-${n++}`;
+        rel = `${dir}/${fileName}.${sha8}-${n++}`;
       }
     }
     return rel;
@@ -21780,7 +21801,7 @@ var ArtifactStore = class {
   }
   async importFileUnlocked(tmpPath, meta, opts) {
     await this.init();
-    const rel = await this.place(meta.fileName, meta.sha256);
+    const rel = await this.place(meta.fileName, meta.sha256, opts.destDir);
     const localPath = path.join(this.root, rel);
     await fs.mkdir(path.dirname(localPath), { recursive: true });
     try {
@@ -21797,14 +21818,9 @@ var ArtifactStore = class {
       fetched_at: fetchedAt,
       target: meta.target,
       remote_path: meta.remote_path,
-      file_name: meta.fileName,
-      analysis_state: "fetched"
+      file_name: meta.fileName
     };
-    const metaTask = this.metaQueue.then(async () => {
-      const metaTmp = path.join(this.metaDir, `.tmp-${randomUUID()}`);
-      await fs.writeFile(metaTmp, JSON.stringify(record2, null, 2) + "\n", "utf8");
-      await fs.rename(metaTmp, path.join(this.metaDir, `${meta.sha256}.json`));
-    });
+    const metaTask = this.metaQueue.then(() => this.writeMetadata(meta.sha256, record2));
     this.metaQueue = metaTask.catch(() => {
     });
     await metaTask;
@@ -21824,6 +21840,27 @@ var ArtifactStore = class {
     });
     return { localPath, metadata: record2 };
   }
+  /**
+   * Make sure a copy of `sha256` named `fileName` exists under src/[/dest_dir],
+   * copying it from any existing location when needed. Returns the
+   * workspace-relative path of that copy.
+   */
+  async ensurePlacement(sha256, fileName, destDir) {
+    await this.init();
+    const rel = await this.place(fileName, sha256, destDir);
+    const target = path.join(this.root, rel);
+    if (await exists(target)) return rel;
+    const sourceRel = await this.hasArtifact(sha256);
+    if (!sourceRel) throw new Error(`artifact ${sha256} is not on disk`);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.copyFile(path.join(this.root, sourceRel), target);
+    await this.writeIndex((idx) => {
+      const known = idx.by_sha[sha256] ?? [];
+      if (!known.includes(rel)) known.push(rel);
+      idx.by_sha[sha256] = known;
+    });
+    return rel;
+  }
 };
 function exists(p) {
   return fs.access(p).then(() => true).catch(() => false);
@@ -21842,6 +21879,9 @@ function randomKey(s) {
     h = Math.imul(h, 16777619) >>> 0;
   }
   return h.toString(16).padStart(8, "0");
+}
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 // src/ssh/deps-runner.ts
@@ -21969,15 +22009,9 @@ function assertHost(host) {
     });
   }
 }
-function assertRemotePath(p) {
-  if (typeof p !== "string" || !/^(\/|[A-Za-z]:[\\/])/.test(p.replace(/\\/g, "/"))) {
-    throw new SshError(
-      "INVALID_INPUT",
-      `Remote path must be absolute (POSIX /path, Windows C:/x or /C:/x): ${JSON.stringify(p)}`
-    );
-  }
-  if (/[\0\n\r]/.test(p)) {
-    throw new SshError("INVALID_INPUT", "Remote path must not contain control characters");
+function assertLocalPath(p, label = "local_path") {
+  if (typeof p !== "string" || !p.startsWith("/")) {
+    throw new SshError("INVALID_INPUT", `${label} must be absolute: ${JSON.stringify(p)}`);
   }
 }
 function excerpt(text, maxLen = 400) {
@@ -22347,8 +22381,8 @@ async function parseMachoDynamic(filePath) {
     const rpaths = [];
     for (const command of loadCommands(headers)) {
       if (command.cmd === LC_RPATH) {
-        const path6 = commandString(headers, command, 8);
-        if (path6) rpaths.push(path6);
+        const path7 = commandString(headers, command, 8);
+        if (path7) rpaths.push(path7);
       } else if (command.cmd === LC_LOAD_DYLIB || command.cmd === LC_LOAD_WEAK_DYLIB || command.cmd === LC_REEXPORT_DYLIB) {
         const name = commandString(headers, command, 8);
         if (name) needed.push(name);
@@ -22680,6 +22714,12 @@ async function parseBinarySymbols(filePath) {
   throw new SshError("INVALID_INPUT", `Not an ELF, PE or Mach-O binary: ${filePath}`);
 }
 
+// src/util/numeric.ts
+function clampInt(raw, fallback, min, max) {
+  if (raw === void 0 || !Number.isFinite(raw)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(raw)));
+}
+
 // src/ssh/deps.ts
 var STANDARD_DIRS = {
   "x86-64": [
@@ -22859,6 +22899,37 @@ function normalizeRemotePath(input) {
     sftp: `/${driveForm}`
   };
 }
+function normalizeDestDir(input) {
+  if (input === void 0) return void 0;
+  if (typeof input !== "string") {
+    throw new SshError("INVALID_INPUT", `dest_dir must be a string: ${JSON.stringify(input)}`);
+  }
+  const raw = input.trim();
+  if (/[\0\n\r]/.test(raw)) {
+    throw new SshError("INVALID_INPUT", "dest_dir must not contain control characters");
+  }
+  const unified = raw.replace(/\\/g, "/");
+  if (unified.startsWith("/") || /^[A-Za-z]:\//.test(unified)) {
+    throw new SshError(
+      "INVALID_INPUT",
+      `dest_dir must be a relative subdirectory under src/, got ${JSON.stringify(input)}`
+    );
+  }
+  const parts = unified.split("/").filter((s) => s.length > 0 && s !== ".");
+  if (parts.some((s) => s === "..")) {
+    throw new SshError("INVALID_INPUT", `dest_dir must not contain "..": ${JSON.stringify(input)}`);
+  }
+  return parts.length > 0 ? parts.join("/") : void 0;
+}
+function globToRegExp(glob, flags = "") {
+  let source = "";
+  for (const ch of glob) {
+    if (ch === "*") source += "[^/]*";
+    else if (ch === "?") source += "[^/]";
+    else source += /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
+  }
+  return new RegExp(`^${source}$`, flags);
+}
 
 // src/util/run.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -22874,18 +22945,20 @@ function run(command, args, opts) {
       child = spawn2(command, args, { stdio: ["pipe", "pipe", "pipe"] });
     } catch (err) {
       resolve({
-        command,
-        args,
         code: null,
         signal: null,
         stdout: "",
         stderr: `failed to spawn ${command}: ${String(err)}`,
+        stdoutTruncated: false,
+        stderrTruncated: false,
         timedOut: false
       });
       return;
     }
     let stdout = "";
     let stderr = "";
+    let stdoutTruncated = false;
+    let stderrTruncated = false;
     let timedOut = false;
     let settled = false;
     let killTimer;
@@ -22895,15 +22968,25 @@ function run(command, args, opts) {
       settled = true;
       if (killTimer) clearTimeout(killTimer);
       if (sigkillTimer) clearTimeout(sigkillTimer);
-      resolve({ command, args, code, signal, stdout, stderr, timedOut });
+      resolve({ code, signal, stdout, stderr, stdoutTruncated, stderrTruncated, timedOut });
     };
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => {
-      if (stdout.length < maxStdout) stdout = (stdout + d.replace(/\r\n/g, "\n")).slice(0, maxStdout);
+      const chunk = d.replace(/\r\n/g, "\n");
+      opts.onStdout?.(chunk);
+      if (stdout.length >= maxStdout) stdoutTruncated = true;
+      else {
+        if (stdout.length + chunk.length > maxStdout) stdoutTruncated = true;
+        stdout = (stdout + chunk).slice(0, maxStdout);
+      }
     });
     child.stderr.on("data", (d) => {
-      if (stderr.length < maxStderr) stderr = (stderr + d).slice(0, maxStderr);
+      if (stderr.length >= maxStderr) stderrTruncated = true;
+      else {
+        if (stderr.length + d.length > maxStderr) stderrTruncated = true;
+        stderr = (stderr + d).slice(0, maxStderr);
+      }
     });
     child.on("error", (err) => {
       stderr = (stderr + String(err)).slice(0, maxStderr);
@@ -22949,6 +23032,32 @@ function sha256File(filePath) {
 function shQuote(s) {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
+function sftpQuote(s) {
+  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+function buildPosixMkdirScript(shellDirs) {
+  return `mkdir -p -- ${shellDirs.map(shQuote).join(" ")}`;
+}
+var HASH_BINS = {
+  sha256: ["sha256sum", "shasum -a 256"],
+  sha1: ["sha1sum", "shasum -a 1"],
+  sha512: ["sha512sum", "shasum -a 512"],
+  md5: ["md5sum", "shasum -a md5"]
+};
+function buildPosixHashScript(shellPaths, algorithm) {
+  const [primary, fallback] = HASH_BINS[algorithm];
+  return [
+    `if command -v ${primary.split(" ")[0]} >/dev/null 2>&1; then __h_bin='${primary}'; else __h_bin='${fallback}'; fi`,
+    "__h_n=0",
+    `for __h_p in ${shellPaths.map(shQuote).join(" ")}; do`,
+    `  if [ ! -f "$__h_p" ]; then printf '__ARRE_HASH__%s|NOT_FOUND\\n' "$__h_n"; __h_n=$((__h_n+1)); continue; fi`,
+    `  __h_s=$(stat -L -c %s -- "$__h_p" 2>/dev/null || stat -L -f %z -- "$__h_p")`,
+    `  __h_h=$($__h_bin -- "$__h_p" 2>/dev/null | cut -d' ' -f1)`,
+    `  if [ -n "$__h_h" ]; then printf '__ARRE_HASH__%s|%s|%s\\n' "$__h_n" "$__h_h" "$__h_s"; else printf '__ARRE_HASH__%s|ERROR\\n' "$__h_n"; fi`,
+    `  __h_n=$((__h_n+1))`,
+    `done`
+  ].join("\n");
+}
 function buildPosixStatManyScript(shellPaths) {
   const quoted = shellPaths.map(shQuote).join(" ");
   return [
@@ -22975,7 +23084,8 @@ function encodePs(script) {
   return Buffer.from(script, "utf16le").toString("base64");
 }
 function psCommand(script) {
-  return `powershell -NoProfile -EncodedCommand ${encodePs(script)}`;
+  const body = "$ProgressPreference = 'SilentlyContinue'\n" + script;
+  return `powershell -NoProfile -NonInteractive -EncodedCommand ${encodePs(body)}`;
 }
 function psLiteral(s) {
   return `'${s.replace(/'/g, "''")}'`;
@@ -22986,15 +23096,6 @@ $ro = if ($i.Attributes -band [IO.FileAttributes]::ReadOnly) {0} else {1}
 $mt = [DateTimeOffset]::new($i.LastWriteTimeUtc).ToUnixTimeSeconds()
 $tgt = ''
 if ($i.LinkType) { $tgt = @($i.Target)[0] }`;
-function buildStatScript(shellPath) {
-  return [
-    `$p = ${psLiteral(shellPath)}`,
-    `if (-not (Test-Path -LiteralPath $p)) { 'ARRE_NOTFOUND'; exit 0 }`,
-    `$i = Get-Item -LiteralPath $p -Force`,
-    STAT_FIELDS,
-    `"ARRE_STAT|$t|$($i.Length)|$mt|$ro|$tgt"`
-  ].join("\n");
-}
 function buildStatManyScript(shellPaths) {
   return [
     `$paths = @(${shellPaths.map(psLiteral).join(", ")})`,
@@ -23019,23 +23120,45 @@ function buildListScript(shellPath) {
     `}`
   ].join("\n");
 }
-function buildFindScript(shellPath, maxDepth, pattern) {
+function buildFindScript(shellPath, maxDepth, limit, pattern) {
   const filter = pattern ? ` -Filter ${psLiteral(pattern)}` : "";
   return [
     `$d = ${psLiteral(shellPath)}`,
     `if (-not (Test-Path -LiteralPath $d -PathType Container)) { 'ARRE_NOTFOUND'; exit 0 }`,
     `Get-ChildItem -LiteralPath $d -Recurse -Depth ${maxDepth} -File${filter} -ErrorAction SilentlyContinue |`,
-    `  Select-Object -First 1001 -ExpandProperty FullName`
+    `  Select-Object -First ${limit} -ExpandProperty FullName`
   ].join("\n");
 }
-function buildGrepScript(shellPath, pattern, maxDepth, literal2) {
+function buildGrepScript(shellPath, pattern, maxDepth, limit, literal2) {
   const matcher = literal2 ? `Select-String -List -SimpleMatch -Pattern ${psLiteral(pattern)}` : `Select-String -List -Pattern ${psLiteral(pattern)}`;
   return [
     `$d = ${psLiteral(shellPath)}`,
     `if (-not (Test-Path -LiteralPath $d -PathType Container)) { 'ARRE_NOTFOUND'; exit 0 }`,
     `Get-ChildItem -LiteralPath $d -Recurse -Depth ${maxDepth} -File -ErrorAction SilentlyContinue |`,
     `  ${matcher} -ErrorAction SilentlyContinue |`,
-    `  Select-Object -First 201 -ExpandProperty Path`
+    `  Select-Object -First ${limit} -ExpandProperty Path`
+  ].join("\n");
+}
+function buildMkdirScript(shellDirs) {
+  return shellDirs.map((d) => `New-Item -ItemType Directory -Force -Path ${psLiteral(d)} | Out-Null`).join("\n");
+}
+var PS_HASH_ALGORITHM = {
+  sha256: "SHA256",
+  sha1: "SHA1",
+  sha512: "SHA512",
+  md5: "MD5"
+};
+function buildHashScript(shellPaths, algorithm) {
+  return [
+    `$paths = @(${shellPaths.map(psLiteral).join(", ")})`,
+    `$n = 0`,
+    `foreach ($p in $paths) {`,
+    `  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { "__ARRE_HASH__$n|NOT_FOUND"; $n++; continue }`,
+    `  $h = (Get-FileHash -Algorithm ${PS_HASH_ALGORITHM[algorithm]} -LiteralPath $p).Hash.ToLower()`,
+    `  $s = (Get-Item -LiteralPath $p).Length`,
+    `  "__ARRE_HASH__$n|$h|$s"`,
+    `  $n++`,
+    `}`
   ].join("\n");
 }
 
@@ -23058,74 +23181,61 @@ function capLines(raw, maxResults) {
   if (truncated) matches = matches.slice(0, maxResults);
   return { matches, truncated };
 }
+function searchRoot(rp) {
+  return rp.shell.endsWith("/") ? rp.shell : `${rp.shell}/`;
+}
+function notADir(host, display) {
+  return new SshError("REMOTE_NOT_FOUND", `Remote path is not an existing directory: ${display}`, { host });
+}
+async function assertPosixDir(session, host, rp, timeoutMs, context) {
+  const check2 = await session.ssh(host, `test -d ${shQuote(rp.shell)}`, Math.min(session.cmdTimeoutMs(), timeoutMs));
+  if (check2.code === 255) throw session.sshFailure(host, check2, `${context} precheck`);
+  if (check2.code !== 0) throw notADir(host, rp.display);
+}
 async function stat(session, host, remotePath) {
-  assertHost(host);
-  session.checkHost(host);
-  const rp = await session.remotePath(host, remotePath);
-  if (rp.kind === "windows") {
-    const res2 = await session.ssh(host, psCommand(buildStatScript(rp.shell)), session.cmdTimeoutMs());
-    if (res2.code !== 0) throw session.sshFailure(host, res2, `stat ${remotePath}`);
-    const line = res2.stdout.trim().split("\n")[0];
-    if (line === "ARRE_NOTFOUND") {
-      return { host, path: rp.display, exists: false, type: null, size: null, mtime: null, readable: null };
-    }
-    const [marker, type, size, mtime, ro, target] = line.split("|");
-    if (marker !== "ARRE_STAT") throw new SshError("REMOTE_ERROR", `Unparseable Windows stat output: ${excerpt(line)}`);
-    return {
-      host,
-      path: rp.display,
-      exists: true,
-      type,
-      size: toNumberOrNull(size),
-      mtime: toNumberOrNull(mtime),
-      readable: ro === "1",
-      ...target ? { target } : {}
-    };
-  }
-  const q = shQuote(rp.shell);
-  const cmd = `if [ ! -e ${q} ] && [ ! -L ${q} ]; then echo __NOT_FOUND__; exit 0; fi; [ -r ${q} ] && echo __READABLE__=1 || echo __READABLE__=0; if [ -L ${q} ]; then printf '__LINK__%s\\n' "$(readlink ${q})"; fi; stat -L -c '%F|%s|%Y' -- ${q} 2>/dev/null || stat -L -f '%HT|%z|%m' -- ${q}`;
-  const res = await session.ssh(host, cmd, session.cmdTimeoutMs());
-  if (res.code !== 0) throw session.sshFailure(host, res, `stat ${remotePath}`);
-  const lines = res.stdout.trim().split("\n");
-  if (lines[0] === "__NOT_FOUND__") {
-    return { host, path: rp.display, exists: false, type: null, size: null, mtime: null, readable: null };
-  }
-  const linkLine = lines.find((l) => l.startsWith("__LINK__"));
-  const statLine = lines[lines.length - 1];
-  const [typeRaw, sizeRaw, mtimeRaw] = statLine.split("|");
-  return {
-    host,
-    path: rp.display,
-    exists: true,
-    type: normalizeType(typeRaw ?? ""),
-    size: toNumberOrNull(sizeRaw),
-    mtime: toNumberOrNull(mtimeRaw),
-    readable: lines.some((l) => l === "__READABLE__=1"),
-    ...linkLine !== void 0 ? { target: linkLine.slice("__LINK__".length) } : {}
-  };
+  const [result] = await statMany(session, host, [remotePath]);
+  if (!result) throw new SshError("REMOTE_ERROR", `Unparseable stat output for ${remotePath}`, { host });
+  return result;
 }
 async function statMany(session, host, remotePaths) {
-  assertHost(host);
   session.checkHost(host);
   if (remotePaths.length === 0) return [];
-  const results = new Array(remotePaths.length).fill(null);
   const resolved = await Promise.all(remotePaths.map((p) => session.remotePath(host, p)));
+  const results = new Array(remotePaths.length).fill(null);
+  const chunks = await runKindChunks(
+    session,
+    host,
+    resolved,
+    session.cmdTimeoutMs(),
+    "stat",
+    (shellPaths, isWindows) => isWindows ? buildStatManyScript(shellPaths) : buildPosixStatManyScript(shellPaths)
+  );
+  for (const { indexes, isWindows, out } of chunks) {
+    if (isWindows) parseWindowsStatMany(out, indexes, resolved, host, results);
+    else parsePosixStatMany(out, indexes, resolved, host, results);
+  }
+  return results;
+}
+var CHUNK_SIZE = 100;
+async function runKindChunks(session, host, resolved, timeoutMs, context, build) {
   const posix = [];
   const windows = [];
   resolved.forEach((rp, i) => (rp.kind === "windows" ? windows : posix).push(i));
-  const chunkSize = 100;
+  const chunks = [];
   for (const indexes of [posix, windows]) {
-    for (let start = 0; start < indexes.length; start += chunkSize) {
-      const chunk = indexes.slice(start, start + chunkSize);
+    for (let start = 0; start < indexes.length; start += CHUNK_SIZE) {
+      const chunk = indexes.slice(start, start + CHUNK_SIZE);
       const isWindows = resolved[chunk[0]].kind === "windows";
-      const cmd = isWindows ? psCommand(buildStatManyScript(chunk.map((i) => resolved[i].shell))) : buildPosixStatManyScript(chunk.map((i) => resolved[i].shell));
-      const res = await session.ssh(host, cmd, session.cmdTimeoutMs());
-      if (res.code !== 0) throw session.sshFailure(host, res, `stat ${chunk.length} paths`);
-      if (isWindows) parseWindowsStatMany(res.stdout, chunk, resolved, host, results);
-      else parsePosixStatMany(res.stdout, chunk, resolved, host, results);
+      const script = build(
+        chunk.map((i) => resolved[i].shell),
+        isWindows
+      );
+      const res = await session.ssh(host, isWindows ? psCommand(script) : script, timeoutMs);
+      if (res.code !== 0) throw session.sshFailure(host, res, `${context} ${chunk.length} paths`);
+      chunks.push({ indexes: chunk, isWindows, out: res.stdout });
     }
   }
-  return results;
+  return chunks;
 }
 function parseWindowsStatMany(out, indexes, resolved, host, results) {
   for (const line of out.split("\n")) {
@@ -23203,8 +23313,25 @@ function parsePosixStatMany(out, indexes, resolved, host, results) {
     };
   }
 }
-async function list(session, host, remotePath) {
-  assertHost(host);
+function paginate(host, rp, entries, opts) {
+  const matcher = opts.glob ? globToRegExp(opts.glob, rp.kind === "windows" ? "i" : "") : null;
+  const filtered = matcher ? entries.filter((e) => matcher.test(e.name)) : entries;
+  const total = filtered.length;
+  const offset = clampInt(opts.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = clampInt(opts.limit, 200, 1, 2e3);
+  const page = filtered.slice(offset, offset + limit);
+  const truncated = offset + page.length < total;
+  return {
+    host,
+    path: rp.display,
+    total,
+    offset,
+    entries: page,
+    truncated,
+    ...truncated ? { next_offset: offset + page.length } : {}
+  };
+}
+async function list(session, host, remotePath, opts = {}) {
   session.checkHost(host);
   const rp = await session.remotePath(host, remotePath);
   if (rp.kind === "windows") {
@@ -23212,7 +23339,7 @@ async function list(session, host, remotePath) {
     if (res2.code !== 0) throw session.sshFailure(host, res2, `ls ${remotePath}`);
     const out = res2.stdout.trim();
     if (out === "ARRE_NOTFOUND") {
-      throw new SshError("REMOTE_NOT_FOUND", `Remote path not found: ${rp.display}`, { host });
+      throw notADir(host, rp.display);
     }
     const entries2 = [];
     for (const line of out.split("\n")) {
@@ -23225,7 +23352,7 @@ async function list(session, host, remotePath) {
         mtime: toNumberOrNull(mtime)
       });
     }
-    return { host, path: rp.display, entries: entries2 };
+    return paginate(host, rp, entries2, opts);
   }
   const q = shQuote(rp.shell);
   let withMtime = true;
@@ -23235,15 +23362,6 @@ async function list(session, host, remotePath) {
     res = await session.ssh(host, `LC_ALL=C ls -la -- ${q}`, session.cmdTimeoutMs());
   }
   if (res.code !== 0) {
-    if (/no such file or directory/i.test(res.stderr)) {
-      throw new SshError("REMOTE_NOT_FOUND", `Remote path not found: ${remotePath}`, { host });
-    }
-    if (/permission denied/i.test(res.stderr)) {
-      throw new SshError("PERMISSION_DENIED", `Permission denied listing ${remotePath}`, {
-        host,
-        stderr: excerpt(res.stderr)
-      });
-    }
     throw session.sshFailure(host, res, `ls ${remotePath}`);
   }
   const entries = [];
@@ -23264,46 +23382,33 @@ async function list(session, host, remotePath) {
     const mtime = withMtime && Number.isFinite(Number(parts[5])) ? Number(parts[5]) : null;
     entries.push({ name, type, size: Number.isFinite(size) ? size : null, mtime });
   }
-  return { host, path: rp.display, entries };
+  return paginate(host, rp, entries, opts);
 }
 async function find(session, host, remotePath, opts = {}) {
-  assertHost(host);
   session.checkHost(host);
   const rp = await session.remotePath(host, remotePath);
-  const maxDepth = Math.min(10, Math.max(1, opts.maxDepth ?? 3));
-  const maxResults = Math.min(1e3, Math.max(1, opts.maxResults ?? 50));
-  const timeoutS = Math.min(300, Math.max(1, opts.timeoutS ?? 30));
+  const maxDepth = clampInt(opts.maxDepth, 3, 1, 10);
+  const maxResults = clampInt(opts.maxResults, 50, 1, 1e3);
+  const timeoutS = clampInt(opts.timeoutS, 30, 1, 300);
+  let out;
   if (rp.kind === "windows") {
-    const res2 = await session.ssh(host, psCommand(buildFindScript(rp.shell, maxDepth, opts.pattern)), timeoutS * 1e3);
-    if (res2.code !== 0) throw session.sshFailure(host, res2, `find ${remotePath}`);
-    if (res2.stdout.trim() === "ARRE_NOTFOUND") {
-      throw new SshError("REMOTE_NOT_FOUND", `Search root is not an existing directory: ${rp.display}`, { host });
-    }
-    const { matches: matches2, truncated: truncated2 } = capLines(res2.stdout, maxResults);
-    return {
+    const res = await session.ssh(
       host,
-      path: rp.display,
-      ...opts.pattern ? { pattern: opts.pattern } : {},
-      matches: matches2,
-      count: matches2.length,
-      truncated: truncated2
-    };
+      psCommand(buildFindScript(rp.shell, maxDepth, maxResults + 1, opts.pattern)),
+      timeoutS * 1e3
+    );
+    if (res.code !== 0) throw session.sshFailure(host, res, `find ${remotePath}`);
+    if (res.stdout.trim() === "ARRE_NOTFOUND") throw notADir(host, rp.display);
+    out = res.stdout;
+  } else {
+    await assertPosixDir(session, host, rp, timeoutS * 1e3, "find");
+    const namePart = opts.pattern ? ` -name ${shQuote(opts.pattern)}` : "";
+    const cmd = `LC_ALL=C find ${shQuote(searchRoot(rp))} -maxdepth ${maxDepth} -type f${namePart} -print 2>/dev/null | head -n ${maxResults + 1}`;
+    const res = await session.ssh(host, cmd, timeoutS * 1e3);
+    if (res.code !== 0 && res.code !== 141) throw session.sshFailure(host, res, `find ${remotePath}`);
+    out = res.stdout;
   }
-  const q = shQuote(rp.shell);
-  const precheckMs = Math.min(session.cmdTimeoutMs(), timeoutS * 1e3);
-  const check2 = await session.ssh(host, `test -d ${q}`, precheckMs);
-  if (check2.code === 255) throw session.sshFailure(host, check2, "find precheck");
-  if (check2.code !== 0) {
-    throw new SshError("REMOTE_NOT_FOUND", `Search root is not an existing directory: ${rp.display}`, {
-      host
-    });
-  }
-  const namePart = opts.pattern ? ` -name ${shQuote(opts.pattern)}` : "";
-  const root = rp.shell.endsWith("/") ? rp.shell : `${rp.shell}/`;
-  const cmd = `LC_ALL=C find ${shQuote(root)} -maxdepth ${maxDepth} -type f${namePart} -print 2>/dev/null | head -n ${maxResults + 1}`;
-  const res = await session.ssh(host, cmd, timeoutS * 1e3);
-  if (res.code !== 0 && res.code !== 141) throw session.sshFailure(host, res, `find ${remotePath}`);
-  const { matches, truncated } = capLines(res.stdout, maxResults);
+  const { matches, truncated } = capLines(out, maxResults);
   return {
     host,
     path: rp.display,
@@ -23314,50 +23419,80 @@ async function find(session, host, remotePath, opts = {}) {
   };
 }
 async function grep(session, host, remotePath, pattern, opts = {}) {
-  assertHost(host);
   session.checkHost(host);
   if (typeof pattern !== "string" || pattern.length === 0 || /[\0\n\r]/.test(pattern)) {
     throw new SshError("INVALID_INPUT", "Pattern must be non-empty and free of control characters");
   }
   const rp = await session.remotePath(host, remotePath);
-  const maxDepth = Math.min(10, Math.max(1, opts.maxDepth ?? 3));
-  const maxResults = Math.min(200, Math.max(1, opts.maxResults ?? 50));
-  const timeoutS = Math.min(300, Math.max(1, opts.timeoutS ?? 30));
+  const maxDepth = clampInt(opts.maxDepth, 3, 1, 10);
+  const maxResults = clampInt(opts.maxResults, 50, 1, 200);
+  const timeoutS = clampInt(opts.timeoutS, 30, 1, 300);
   const mode = opts.regex ? "regex" : "literal";
+  let out;
   if (rp.kind === "windows") {
-    const res2 = await session.ssh(
+    const res = await session.ssh(
       host,
-      psCommand(buildGrepScript(rp.shell, pattern, maxDepth, mode === "literal")),
+      psCommand(buildGrepScript(rp.shell, pattern, maxDepth, maxResults + 1, mode === "literal")),
       timeoutS * 1e3
     );
-    if (res2.code !== 0) throw session.sshFailure(host, res2, `grep ${remotePath}`);
-    if (res2.stdout.trim() === "ARRE_NOTFOUND") {
-      throw new SshError("REMOTE_NOT_FOUND", `Search root is not an existing directory: ${rp.display}`, { host });
-    }
-    const { matches: matches2, truncated: truncated2 } = capLines(res2.stdout, maxResults);
-    return { host, path: rp.display, pattern, mode, matches: matches2, count: matches2.length, truncated: truncated2 };
+    if (res.code !== 0) throw session.sshFailure(host, res, `grep ${remotePath}`);
+    if (res.stdout.trim() === "ARRE_NOTFOUND") throw notADir(host, rp.display);
+    out = res.stdout;
+  } else {
+    await assertPosixDir(session, host, rp, timeoutS * 1e3, "grep");
+    const fixed = mode === "literal" ? "-F" : "-E";
+    const cmd = `LC_ALL=C find ${shQuote(searchRoot(rp))} -maxdepth ${maxDepth} -type f -print0 2>/dev/null | xargs -0 -r grep -l -a ${fixed} -- ${shQuote(pattern)} 2>/dev/null | head -n ${maxResults + 1}`;
+    const res = await session.ssh(host, cmd, timeoutS * 1e3);
+    if (res.code !== 0 && res.code !== 123) throw session.sshFailure(host, res, `grep ${remotePath}`);
+    out = res.stdout;
   }
-  const q = shQuote(rp.shell);
-  const precheckMs = Math.min(session.cmdTimeoutMs(), timeoutS * 1e3);
-  const check2 = await session.ssh(host, `test -d ${q}`, precheckMs);
-  if (check2.code === 255) throw session.sshFailure(host, check2, "grep precheck");
-  if (check2.code !== 0) {
-    throw new SshError("REMOTE_NOT_FOUND", `Search root is not an existing directory: ${rp.display}`, {
-      host
-    });
-  }
-  const fixed = mode === "literal" ? "-F" : "-E";
-  const root = rp.shell.endsWith("/") ? rp.shell : `${rp.shell}/`;
-  const cmd = `LC_ALL=C find ${shQuote(root)} -maxdepth ${maxDepth} -type f -print0 2>/dev/null | xargs -0 -r grep -l -a ${fixed} -- ${shQuote(pattern)} 2>/dev/null | head -n ${maxResults + 1}`;
-  const res = await session.ssh(host, cmd, timeoutS * 1e3);
-  if (res.code !== 0 && res.code !== 123) throw session.sshFailure(host, res, `grep ${remotePath}`);
-  const { matches, truncated } = capLines(res.stdout, maxResults);
+  const { matches, truncated } = capLines(out, maxResults);
   return { host, path: rp.display, pattern, mode, matches, count: matches.length, truncated };
 }
 
 // src/ssh/session.ts
 import fsSync from "node:fs";
 import path2 from "node:path";
+
+// src/util/semaphore.ts
+var Semaphore = class {
+  constructor(limit) {
+    this.limit = limit;
+  }
+  limit;
+  waiting = [];
+  active = 0;
+  run(fn) {
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        this.active++;
+        fn().then(resolve, reject).finally(() => {
+          this.active--;
+          this.waiting.shift()?.();
+        });
+      };
+      if (this.active < this.limit) start();
+      else this.waiting.push(start);
+    });
+  }
+};
+var KeyedSemaphores = class {
+  constructor(limit) {
+    this.limit = limit;
+  }
+  limit;
+  map = /* @__PURE__ */ new Map();
+  get(key) {
+    let semaphore = this.map.get(key);
+    if (!semaphore) {
+      semaphore = new Semaphore(this.limit);
+      this.map.set(key, semaphore);
+    }
+    return semaphore;
+  }
+};
+
+// src/ssh/session.ts
 var DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
 var DEFAULT_FETCH_TIMEOUT_MS = 11e4;
 function envInt(name, fallback, min, max) {
@@ -23375,6 +23510,8 @@ var SshSession = class {
     this.connectTimeoutS = opts.connectTimeoutS ?? envInt("RE_SSH_UTIL_CONNECT_TIMEOUT", 10, 1, 120);
     this.fetchTimeoutMs = opts.fetchTimeoutMs ?? envInt("RE_SSH_UTIL_FETCH_TIMEOUT_MS", DEFAULT_FETCH_TIMEOUT_MS, 1e3, 24 * 3600 * 1e3);
     this.defaultMaxBytes = opts.defaultMaxBytes ?? envInt("RE_SSH_UTIL_MAX_BYTES", DEFAULT_MAX_BYTES, 1, 2 ** 40);
+    this.sftpParallel = envInt("RE_SSH_UTIL_MAX_PARALLEL", 1, 1, 8);
+    this.#sftpLocks = new KeyedSemaphores(this.sftpParallel);
     this.baseArgs = [
       "-o",
       "BatchMode=yes",
@@ -23407,15 +23544,36 @@ var SshSession = class {
   connectTimeoutS;
   fetchTimeoutMs;
   defaultMaxBytes;
+  sftpParallel;
   baseArgs;
   #osCache = /* @__PURE__ */ new Map();
+  #sftpLocks;
   cmdTimeoutMs() {
     return (this.connectTimeoutS + 15) * 1e3;
   }
+  /** Serialize sftp transfers per host (RE_SSH_UTIL_MAX_PARALLEL, default 1). */
+  withSftp(host, fn) {
+    return this.#sftpLocks.get(host).run(fn);
+  }
+  execEnabled() {
+    return process.env.RE_SSH_UTIL_NO_EXEC !== "1";
+  }
+  pushEnabled() {
+    return process.env.RE_SSH_UTIL_NO_PUSH !== "1";
+  }
+  audit(entry) {
+    return this.store.appendAudit(entry);
+  }
   /** Per-host remote OS: windows remotes run PowerShell instead of POSIX sh. */
   async detectOs(host) {
-    const cached2 = this.#osCache.get(host);
-    if (cached2) return cached2;
+    let probe = this.#osCache.get(host);
+    if (!probe) {
+      probe = this.probeOs(host);
+      this.#osCache.set(host, probe);
+    }
+    return probe;
+  }
+  async probeOs(host) {
     let os = "posix";
     const uname = await run(this.sshBin, [...this.baseArgs, host, "uname -s"], {
       timeoutMs: this.cmdTimeoutMs()
@@ -23430,7 +23588,6 @@ var SshSession = class {
       );
       os = echo.code === 0 && echo.stdout.includes("__ARRE_WIN__") ? "windows" : "posix";
     }
-    this.#osCache.set(host, os);
     return os;
   }
   /** Normalize + validate a remote path and branch it by remote OS. */
@@ -23475,6 +23632,7 @@ var SshSession = class {
     return null;
   }
   checkHost(host) {
+    assertHost(host);
     const list2 = this.allowedHosts();
     if (list2 && !list2.includes(host)) {
       throw new SshError(
@@ -23494,6 +23652,20 @@ var SshSession = class {
       );
     }
     return res;
+  }
+  /** stderr patterns shared by ssh and sftp failures; null when unremarkable. */
+  stderrFailure(host, res, context) {
+    const err = excerpt(res.stderr);
+    if (/no such file or directory|not found/i.test(err)) {
+      return new SshError("REMOTE_NOT_FOUND", `Path not found on ${host} (${context})`, { host, stderr: err });
+    }
+    if (/permission denied/i.test(err)) {
+      return new SshError("PERMISSION_DENIED", `Permission denied on ${host} (${context})`, {
+        host,
+        stderr: err
+      });
+    }
+    return null;
   }
   sshFailure(host, res, context) {
     const err = excerpt(res.stderr);
@@ -23523,14 +23695,25 @@ var SshSession = class {
         stderr: err
       });
     }
+    const mapped = this.stderrFailure(host, res, context);
+    if (mapped) return mapped;
     return new SshError(
       "REMOTE_ERROR",
       `Remote command failed on ${host} (${context}), exit=${res.code}`,
       { stderr: err }
     );
   }
+  /** Map an sftp exit: timeout, stderr patterns, else SFTP_ERROR. */
+  sftpFailure(host, res, context) {
+    if (res.timedOut) {
+      return new SshError("TIMEOUT", `sftp ${context} on ${host} timed out`, { host });
+    }
+    return this.stderrFailure(host, res, context) ?? new SshError("SFTP_ERROR", `sftp ${context} failed on ${host}`, {
+      host,
+      stderr: excerpt(res.stderr)
+    });
+  }
   async probe(host) {
-    assertHost(host);
     this.checkHost(host);
     const res = await run(this.sshBin, [...this.baseArgs, host, "echo __ARRE_OK__"], {
       timeoutMs: this.cmdTimeoutMs()
@@ -23552,10 +23735,13 @@ var SshSession = class {
         error: { code: err.code, message: err.message }
       };
     }
-    const sftpRes = await run(this.sftpBin, [...this.baseArgs, "-b", "-", host], {
-      input: "pwd\n",
-      timeoutMs: this.cmdTimeoutMs()
-    });
+    const sftpRes = await this.withSftp(
+      host,
+      () => run(this.sftpBin, [...this.baseArgs, "-b", "-", host], {
+        input: "pwd\n",
+        timeoutMs: this.cmdTimeoutMs()
+      })
+    );
     if (sftpRes.timedOut || sftpRes.code !== 0) {
       return {
         host,
@@ -23572,14 +23758,10 @@ var SshSession = class {
 };
 
 // src/ssh/fetch.ts
-function sftpQuote(s) {
-  return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-async function fetchFile(session, host, remotePathOrCandidates, maxBytes, onProgress, knownStat) {
-  assertHost(host);
+async function fetchFile(session, host, remotePathOrCandidates, maxBytes, onProgress, knownStat, rawDestDir) {
   session.checkHost(host);
+  const destDir = normalizeDestDir(rawDestDir);
   const candidates = Array.isArray(remotePathOrCandidates) ? remotePathOrCandidates : [remotePathOrCandidates];
-  for (const p of candidates) assertRemotePath(p);
   const probeErrors = [];
   const probes = knownStat !== void 0 && candidates.length === 1 ? [{ path: candidates[0], stat: knownStat }] : await probeCandidates(session, host, candidates, probeErrors);
   let unreadable = null;
@@ -23605,10 +23787,11 @@ async function fetchFile(session, host, remotePathOrCandidates, maxBytes, onProg
       tried
     });
   }
-  const result = await fetchResolved(session, host, chosen.path, chosen.stat, maxBytes, onProgress);
+  const result = await fetchResolved(session, host, chosen.path, chosen.stat, maxBytes, onProgress, destDir);
   return {
     ...result,
     cache_root: session.store.root,
+    ...destDir ? { dest_dir: destDir } : {},
     resolved_via: candidates.length > 1 ? "candidates" : "path",
     tried
   };
@@ -23629,7 +23812,7 @@ async function probeCandidates(session, host, candidates, probeErrors) {
     });
   }
 }
-async function fetchResolved(session, host, remotePath, st, maxBytes, onProgress) {
+async function fetchResolved(session, host, remotePath, st, maxBytes, onProgress, destDir) {
   const rp = normalizeRemotePath(remotePath);
   if (!rp) {
     throw new SshError("INVALID_INPUT", `Remote path must be absolute: ${JSON.stringify(remotePath)}`);
@@ -23647,7 +23830,7 @@ async function fetchResolved(session, host, remotePath, st, maxBytes, onProgress
       max_bytes: limit
     });
   }
-  const hit = await cacheHit(session, host, displayPath, fileName, st);
+  const hit = await cacheHit(session, host, displayPath, fileName, st, destDir);
   if (hit) return hit;
   const { tmpPath, actualSize, durationMs, resumed } = await downloadFile(
     session,
@@ -23666,7 +23849,7 @@ async function fetchResolved(session, host, remotePath, st, maxBytes, onProgress
     size: actualSize,
     mtime: st.mtime ?? 0,
     fileName
-  });
+  }, { destDir });
   await fs6.rm(path3.dirname(tmpPath), { recursive: true, force: true }).catch(() => {
   });
   const dec = await maybeDecompress(
@@ -23677,7 +23860,8 @@ async function fetchResolved(session, host, remotePath, st, maxBytes, onProgress
     displayPath,
     st.mtime ?? 0,
     sha,
-    actualSize
+    actualSize,
+    destDir
   );
   return {
     target: host,
@@ -23694,29 +23878,42 @@ async function fetchResolved(session, host, remotePath, st, maxBytes, onProgress
     ...dec ?? {}
   };
 }
-async function cacheHit(session, host, displayPath, fileName, st) {
+async function cacheHit(session, host, displayPath, fileName, st, destDir) {
   const entry = await session.store.lookup(host, displayPath);
   if (!entry || st.size == null || entry.size !== st.size || st.mtime == null || entry.mtime !== st.mtime) {
     return null;
   }
-  const existingRel = await session.store.hasArtifact(entry.sha256);
-  const existing = existingRel ? path3.join(session.store.root, existingRel) : void 0;
-  if (!existing) return null;
+  let existingRel = await session.store.hasArtifact(entry.sha256);
+  if (!existingRel) return null;
+  if (destDir !== void 0) {
+    const placed = await session.store.ensurePlacement(entry.sha256, fileName, destDir);
+    existingRel = placed;
+    if (placed !== entry.src_path) {
+      await session.store.updateEntry(host, displayPath, (e) => {
+        e.src_path = placed;
+      });
+    }
+  }
+  const existing = path3.join(session.store.root, existingRel);
+  const base = {
+    target: host,
+    remote_path: displayPath,
+    cache_hit: true,
+    remote_mtime: st.mtime,
+    fetched_at: entry.fetched_at,
+    ...destDir ? { dest_dir: destDir } : {}
+  };
   const meta = await session.store.readMetadata(entry.sha256);
   const link = meta?.decompressed;
   if (link) {
-    const dPathRel = await session.store.hasArtifact(link.sha256);
+    const dPathRel = destDir !== void 0 ? await session.store.ensurePlacement(link.sha256, link.file_name, destDir) : await session.store.hasArtifact(link.sha256);
     const dPath = dPathRel ? path3.join(session.store.root, dPathRel) : void 0;
     if (dPath) {
       return {
-        target: host,
-        remote_path: displayPath,
+        ...base,
         local_path: dPath,
         sha256: link.sha256,
         size: (await fs6.stat(dPath)).size,
-        cache_hit: true,
-        remote_mtime: st.mtime,
-        fetched_at: entry.fetched_at,
         decompressed: true,
         decompress_format: (meta?.file_name ?? fileName).match(/\.(gz|xz|zst|bz2)$/i)?.[1],
         compressed_local_path: existing,
@@ -23733,17 +23930,14 @@ async function cacheHit(session, host, displayPath, fileName, st) {
     displayPath,
     st.mtime ?? 0,
     entry.sha256,
-    entry.size
+    entry.size,
+    destDir
   );
   return {
-    target: host,
-    remote_path: displayPath,
+    ...base,
     local_path: existing,
     sha256: entry.sha256,
     size: entry.size,
-    cache_hit: true,
-    remote_mtime: st.mtime,
-    fetched_at: entry.fetched_at,
     ...dec ?? {}
   };
 }
@@ -23774,32 +23968,14 @@ async function downloadFile(session, host, rp, fileName, limit, totalBytes, onPr
   try {
     const batch = `get -a ${sftpQuote(rp.sftp)} ${sftpQuote(tmpPath)}
 `;
-    const res = await run(session.sftpBin, [...session.baseArgs, "-b", "-", host], {
-      input: batch,
-      timeoutMs: session.fetchTimeoutMs
-    });
-    if (res.timedOut) {
-      throw new SshError("TIMEOUT", `Download from ${host} timed out`, { host, remote_path: rp.display });
-    }
-    if (res.code !== 0) {
-      const err = excerpt(res.stderr);
-      if (/not found|no such file/i.test(err)) {
-        throw new SshError("REMOTE_NOT_FOUND", `Remote file not found: ${rp.display}`, {
-          host,
-          stderr: err
-        });
-      }
-      if (/permission denied/i.test(err)) {
-        throw new SshError("PERMISSION_DENIED", `Permission denied downloading ${rp.display}`, {
-          host,
-          stderr: err
-        });
-      }
-      throw new SshError("SFTP_ERROR", `sftp failed to download ${rp.display} from ${host}`, {
-        host,
-        stderr: err
-      });
-    }
+    const res = await session.withSftp(
+      host,
+      () => run(session.sftpBin, [...session.baseArgs, "-b", "-", host], {
+        input: batch,
+        timeoutMs: session.fetchTimeoutMs
+      })
+    );
+    if (res.timedOut || res.code !== 0) throw session.sftpFailure(host, res, `download ${rp.display}`);
     const actual = await fs6.stat(tmpPath);
     if (actual.size > limit) {
       await fs6.rm(partialDir, { recursive: true, force: true }).catch(() => {
@@ -23822,7 +23998,7 @@ async function downloadFile(session, host, rp, fileName, limit, totalBytes, onPr
     if (poller) clearInterval(poller);
   }
 }
-async function maybeDecompress(session, compressedPath, fileName, host, remotePath, mtime, compressedSha, compressedSize) {
+async function maybeDecompress(session, compressedPath, fileName, host, remotePath, mtime, compressedSha, compressedSize, destDir) {
   if (process.env.RE_SSH_UTIL_NO_DECOMPRESS === "1") return null;
   let spec;
   try {
@@ -23870,7 +24046,7 @@ async function maybeDecompress(session, compressedPath, fileName, host, remotePa
         mtime,
         fileName: outName
       },
-      { updateIndex: false }
+      { updateIndex: false, destDir }
     );
     await session.store.setDerivedFrom(dsha, { sha256: compressedSha, file_name: fileName });
     await session.store.setDecompressed(compressedSha, { sha256: dsha, file_name: outName });
@@ -23909,8 +24085,7 @@ async function fetchNeeded(session, host, name, candidates, maxBytes) {
       status: r.cache_hit ? "cache_hit" : "fetched",
       remote_path: r.remote_path,
       local_path: r.local_path,
-      sha256: r.sha256,
-      cache_hit: r.cache_hit
+      sha256: r.sha256
     };
   } catch (err) {
     if (err instanceof SshError && err.code === "REMOTE_NOT_FOUND") {
@@ -23926,7 +24101,7 @@ async function fetchNeeded(session, host, name, candidates, maxBytes) {
   }
 }
 async function collectDependencies(session, host, localPath, opts) {
-  const maxDepth = Math.min(3, Math.max(1, opts.maxDepth ?? 1));
+  const maxDepth = clampInt(opts.maxDepth, 1, 1, 3);
   const maxLibs = 64;
   const skip = new Set(opts.skip ?? []);
   const root = await depContext(session, localPath, opts.extraDirs);
@@ -23984,11 +24159,8 @@ async function collectDependencies(session, host, localPath, opts) {
   return { root, needed, truncated, maxDepth };
 }
 async function fetchDeps(session, host, localPath, opts = {}) {
-  assertHost(host);
   session.checkHost(host);
-  if (typeof localPath !== "string" || !localPath.startsWith("/")) {
-    throw new SshError("INVALID_INPUT", `local_path must be absolute: ${JSON.stringify(localPath)}`);
-  }
+  assertLocalPath(localPath);
   const { root, needed, truncated, maxDepth } = await collectDependencies(session, host, localPath, opts);
   const counts = countByStatus(needed);
   return {
@@ -24005,16 +24177,11 @@ async function fetchDeps(session, host, localPath, opts = {}) {
   };
 }
 async function fetchDir(session, host, remotePath, opts = {}) {
-  assertHost(host);
   session.checkHost(host);
-  assertRemotePath(remotePath);
-  const maxDepth = Math.min(10, Math.max(1, opts.maxDepth ?? 1));
-  const maxFiles = Math.min(200, Math.max(1, opts.maxFiles ?? 20));
-  const maxTotalBytes = Math.min(
-    2 ** 40,
-    Math.max(1, opts.maxTotalBytes ?? 256 * 1024 * 1024)
-  );
-  const timeoutS = Math.min(300, Math.max(1, opts.timeoutS ?? 60));
+  const maxDepth = clampInt(opts.maxDepth, 1, 1, 10);
+  const maxFiles = clampInt(opts.maxFiles, 20, 1, 200);
+  const maxTotalBytes = clampInt(opts.maxTotalBytes, 256 * 1024 * 1024, 1, 2 ** 40);
+  const timeoutS = clampInt(opts.timeoutS, 60, 1, 300);
   const found = await find(session, host, remotePath, {
     pattern: opts.pattern,
     maxDepth,
@@ -24052,11 +24219,8 @@ async function fetchDir(session, host, remotePath, opts = {}) {
   };
 }
 async function resolveSymbol(session, host, localPath, symbols, opts = {}) {
-  assertHost(host);
   session.checkHost(host);
-  if (typeof localPath !== "string" || !localPath.startsWith("/")) {
-    throw new SshError("INVALID_INPUT", `local_path must be absolute: ${JSON.stringify(localPath)}`);
-  }
+  assertLocalPath(localPath);
   if (!Array.isArray(symbols) || symbols.length === 0 || symbols.length > 32) {
     throw new SshError("INVALID_INPUT", "symbols must contain 1..32 names");
   }
@@ -24110,6 +24274,367 @@ async function resolveSymbol(session, host, localPath, symbols, opts = {}) {
   return { host, binary: localPath, format: root.info.format, symbols: resolutions, searched, counts };
 }
 
+// src/ssh/exec.ts
+var DEFAULT_EXEC_TIMEOUT_S = 60;
+var MAX_EXEC_TIMEOUT_S = 600;
+var DEFAULT_EXEC_OUTPUT_BYTES = 256 * 1024;
+var MAX_EXEC_OUTPUT_BYTES = 2 * 1024 * 1024;
+var MAX_EXEC_STDERR_BYTES = 64 * 1024;
+async function execRemote(session, host, command, opts = {}) {
+  session.checkHost(host);
+  if (!session.execEnabled()) {
+    throw new SshError("EXEC_DISABLED", "ssh_exec is disabled (RE_SSH_UTIL_NO_EXEC=1)");
+  }
+  if (typeof command !== "string" || command.trim().length === 0 || command.includes("\0")) {
+    throw new SshError("INVALID_INPUT", "command must be a non-empty string without NUL");
+  }
+  const timeoutS = clampInt(opts.timeoutS, DEFAULT_EXEC_TIMEOUT_S, 1, MAX_EXEC_TIMEOUT_S);
+  const maxOutput = clampInt(opts.maxOutputBytes, DEFAULT_EXEC_OUTPUT_BYTES, 1024, MAX_EXEC_OUTPUT_BYTES);
+  let cwd;
+  if (opts.cwd !== void 0) {
+    cwd = (await session.remotePath(host, opts.cwd)).display;
+  }
+  const os = await session.detectOs(host);
+  const remoteCmd = os === "windows" ? psCommand(
+    [cwd ? `Set-Location -LiteralPath ${psLiteral(cwd)}` : "", command].filter(Boolean).join("\n")
+  ) : cwd ? `cd ${shQuote(cwd)} && ${command}` : command;
+  let stdoutBytes = 0;
+  const onStdout = opts.onOutput ? (chunk) => {
+    stdoutBytes += Buffer.byteLength(chunk);
+    opts.onOutput(chunk, stdoutBytes);
+  } : void 0;
+  const startedAt = Date.now();
+  const res = await run(session.sshBin, [...session.baseArgs, host, remoteCmd], {
+    timeoutMs: timeoutS * 1e3,
+    maxStdoutBytes: maxOutput,
+    maxStderrBytes: Math.min(MAX_EXEC_STDERR_BYTES, maxOutput),
+    onStdout
+  });
+  const durationMs = Math.max(1, Date.now() - startedAt);
+  if (res.code === 255 && !res.timedOut) {
+    throw session.sshFailure(host, res, "exec");
+  }
+  const result = {
+    host,
+    command,
+    shell: os === "windows" ? "powershell" : "sh",
+    ...cwd ? { cwd } : {},
+    exit_code: res.code,
+    signal: res.signal,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    stdout_truncated: res.stdoutTruncated,
+    stderr_truncated: res.stderrTruncated,
+    timed_out: res.timedOut,
+    duration_ms: durationMs
+  };
+  await session.audit({
+    tool: "ssh_exec",
+    host,
+    command,
+    ...cwd ? { cwd } : {},
+    exit_code: res.code,
+    timed_out: res.timedOut,
+    duration_ms: durationMs,
+    stdout_bytes: stdoutBytes
+  });
+  return result;
+}
+
+// src/ssh/hash.ts
+var DEFAULT_HASH_TIMEOUT_S = 120;
+async function hashMany(session, host, paths, algorithm = "sha256", timeoutS = DEFAULT_HASH_TIMEOUT_S) {
+  session.checkHost(host);
+  if (!Array.isArray(paths) || paths.length === 0) {
+    throw new SshError("INVALID_INPUT", "paths must contain at least one entry");
+  }
+  const resolved = await Promise.all(paths.map((p) => session.remotePath(host, p)));
+  const files = new Array(paths.length);
+  const chunks = await runKindChunks(
+    session,
+    host,
+    resolved,
+    timeoutS * 1e3,
+    "hash",
+    (shellPaths, isWindows) => isWindows ? buildHashScript(shellPaths, algorithm) : buildPosixHashScript(shellPaths, algorithm)
+  );
+  for (const { indexes, out } of chunks) {
+    parseHashLines(out, indexes, resolved, files);
+  }
+  for (let i = 0; i < files.length; i++) {
+    files[i] ??= { path: resolved[i].display, status: "error", hash: null, size: null };
+  }
+  return { host, algorithm, files, counts: countByStatus(files) };
+}
+function parseHashLines(out, indexes, resolved, files) {
+  for (const line of out.split("\n")) {
+    if (!line.startsWith("__ARRE_HASH__")) continue;
+    const [nRaw, hash, sizeRaw] = line.slice("__ARRE_HASH__".length).split("|");
+    const n = Number(nRaw);
+    if (!Number.isInteger(n) || n < 0 || n >= indexes.length) continue;
+    const at = indexes[n];
+    if (hash === "NOT_FOUND") {
+      files[at] = { path: resolved[at].display, status: "not_found", hash: null, size: null };
+      continue;
+    }
+    const hex = /^[0-9a-f]+$/i.test(hash ?? "") ? hash.toLowerCase() : null;
+    const size = Number(sizeRaw);
+    files[at] = {
+      path: resolved[at].display,
+      status: hex ? "hashed" : "error",
+      hash: hex,
+      size: Number.isFinite(size) ? size : null
+    };
+  }
+}
+
+// src/ssh/push.ts
+import fs7 from "node:fs/promises";
+import path5 from "node:path";
+function assertPushEnabled(session) {
+  if (!session.pushEnabled()) {
+    throw new SshError("PUSH_DISABLED", "ssh_push is disabled (RE_SSH_UTIL_NO_PUSH=1)");
+  }
+}
+function isFsRoot(dir) {
+  return dir === "/" || /^[A-Za-z]:\/$/.test(dir);
+}
+function remoteParent(rp) {
+  const dir = path5.posix.dirname(rp.shell);
+  if (isFsRoot(dir)) return null;
+  return dir;
+}
+async function ensureRemoteDirs(session, host, dirs) {
+  if (dirs.length === 0) return;
+  const os = await session.detectOs(host);
+  const cmd = os === "windows" ? psCommand(buildMkdirScript(dirs)) : buildPosixMkdirScript(dirs);
+  const res = await session.ssh(host, cmd, session.cmdTimeoutMs());
+  if (res.code !== 0) throw session.sshFailure(host, res, "mkdir");
+}
+async function sftpBatch(session, host, batch) {
+  const res = await session.withSftp(
+    host,
+    () => run(session.sftpBin, [...session.baseArgs, "-b", "-", host], {
+      input: batch,
+      timeoutMs: session.fetchTimeoutMs
+    })
+  );
+  if (res.timedOut || res.code !== 0) throw session.sftpFailure(host, res, "upload");
+}
+async function pushFile(session, host, localPath, remotePath, opts = {}) {
+  session.checkHost(host);
+  assertPushEnabled(session);
+  assertLocalPath(localPath);
+  const local = await fs7.stat(localPath).catch(() => null);
+  if (!local) throw new SshError("LOCAL_NOT_FOUND", `Local file not found: ${localPath}`);
+  if (!local.isFile()) {
+    throw new SshError("INVALID_INPUT", `local_path must be a file, not a directory: ${localPath}`);
+  }
+  let rp = await session.remotePath(host, remotePath);
+  if (rp.display.endsWith("/")) rp = normalizeRemotePath(rp.display + path5.basename(localPath));
+  if (rp.display.endsWith("/")) {
+    throw new SshError("INVALID_INPUT", `remote_path must reference a file: ${JSON.stringify(remotePath)}`);
+  }
+  const verify = opts.verify ?? "size";
+  if (opts.overwrite === false) {
+    const existing = await stat(session, host, rp.display);
+    if (existing.exists) {
+      const skipped = {
+        host,
+        local_path: localPath,
+        remote_path: rp.display,
+        size: local.size,
+        status: "skipped_exists",
+        verify: "none",
+        remote_size: existing.size,
+        duration_ms: 0,
+        bytes_per_sec: 0
+      };
+      await session.audit({
+        tool: "ssh_push",
+        host,
+        local_path: localPath,
+        remote_path: rp.display,
+        status: "skipped_exists"
+      });
+      return skipped;
+    }
+  }
+  if (opts.mkdir !== false) {
+    const parent = remoteParent(rp);
+    if (parent) await ensureRemoteDirs(session, host, [parent]);
+  }
+  const sha = verify === "sha256" ? await sha256File(localPath) : void 0;
+  const startedAt = Date.now();
+  await sftpBatch(session, host, `put ${sftpQuote(localPath)} ${sftpQuote(rp.sftp)}
+`);
+  const durationMs = Math.max(1, Date.now() - startedAt);
+  let remoteSize = null;
+  if (verify === "sha256") {
+    const entry = (await hashMany(session, host, [rp.display], "sha256")).files[0];
+    const remoteSha = entry?.hash;
+    remoteSize = entry?.size ?? null;
+    if (!remoteSha) {
+      throw new SshError("VERIFY_FAILED", `Uploaded file is not readable on ${host}: ${rp.display}`, {
+        host,
+        remote_path: rp.display
+      });
+    }
+    if (remoteSha !== sha.toLowerCase()) {
+      throw new SshError("VERIFY_FAILED", `sha256 mismatch after upload to ${rp.display}`, {
+        host,
+        remote_path: rp.display,
+        local_sha256: sha,
+        remote_sha256: remoteSha
+      });
+    }
+  } else if (verify === "size") {
+    const st = await stat(session, host, rp.display);
+    remoteSize = st.size;
+    if (!st.exists) {
+      throw new SshError("VERIFY_FAILED", `Uploaded file not found on ${host}: ${rp.display}`, {
+        host,
+        remote_path: rp.display
+      });
+    }
+    if (st.size !== local.size) {
+      throw new SshError("VERIFY_FAILED", `Size mismatch after upload to ${rp.display}`, {
+        host,
+        remote_path: rp.display,
+        local_size: local.size,
+        remote_size: st.size
+      });
+    }
+  }
+  const result = {
+    host,
+    local_path: localPath,
+    remote_path: rp.display,
+    size: local.size,
+    ...sha ? { sha256: sha } : {},
+    status: "uploaded",
+    verify,
+    remote_size: remoteSize,
+    duration_ms: durationMs,
+    bytes_per_sec: Math.round(local.size / durationMs * 1e3)
+  };
+  await session.audit({
+    tool: "ssh_push",
+    host,
+    local_path: localPath,
+    remote_path: rp.display,
+    size: local.size,
+    verify
+  });
+  return result;
+}
+async function walkLocal(root, maxDepth, pattern) {
+  const matcher = pattern ? globToRegExp(pattern) : null;
+  const out = [];
+  const walk = async (dir, depth, rel) => {
+    const entries = await fs7.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === ".re-ssh-util" || entry.name === ".git") continue;
+      const abs = path5.join(dir, entry.name);
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) await walk(abs, depth + 1, childRel);
+        continue;
+      }
+      if (!entry.isFile() || matcher && !matcher.test(entry.name)) continue;
+      const st = await fs7.stat(abs);
+      out.push({ rel: childRel, abs, size: st.size });
+    }
+  };
+  await walk(root, 1, "");
+  return out;
+}
+async function pushDir(session, host, localDir, remoteDir, opts = {}) {
+  session.checkHost(host);
+  assertPushEnabled(session);
+  assertLocalPath(localDir, "local_dir");
+  const local = await fs7.stat(localDir).catch(() => null);
+  if (!local?.isDirectory()) {
+    throw new SshError("LOCAL_NOT_FOUND", `Local directory not found: ${localDir}`);
+  }
+  const maxDepth = clampInt(opts.maxDepth, 3, 1, 10);
+  const maxFiles = clampInt(opts.maxFiles, 50, 1, 500);
+  const maxTotalBytes = clampInt(opts.maxTotalBytes, 256 * 1024 * 1024, 1, 2 ** 40);
+  const rp = await session.remotePath(host, remoteDir);
+  const trim = (s) => s.endsWith("/") ? s.slice(0, -1) : s;
+  const displayBase = trim(rp.display);
+  const shellBase = trim(rp.shell);
+  const sftpBase = trim(rp.sftp);
+  const found = (await walkLocal(localDir, maxDepth, opts.pattern)).sort((a, b) => a.size - b.size);
+  const files = [];
+  const admitted = [];
+  let total = 0;
+  for (const f of found) {
+    if (admitted.length >= maxFiles || total + f.size > maxTotalBytes) {
+      files.push({ local_path: f.abs, remote_path: `${displayBase}/${f.rel}`, status: "skipped", size: f.size });
+      continue;
+    }
+    admitted.push(f);
+    total += f.size;
+  }
+  const startedAt = Date.now();
+  let upload = admitted;
+  if (opts.overwrite === false && upload.length > 0) {
+    const targets = upload.map((f) => `${displayBase}/${f.rel}`);
+    const existing = await statMany(session, host, targets);
+    upload = upload.filter((f, i) => {
+      if (!existing[i]?.exists) return true;
+      total -= f.size;
+      files.push({ local_path: f.abs, remote_path: targets[i], status: "skipped_exists", size: f.size });
+      return false;
+    });
+  }
+  if (upload.length > 0) {
+    const dirs = /* @__PURE__ */ new Set([shellBase]);
+    for (const f of upload) dirs.add(path5.posix.dirname(`${shellBase}/${f.rel}`));
+    await ensureRemoteDirs(
+      session,
+      host,
+      [...dirs].filter((d) => !isFsRoot(d))
+    );
+    const batch = upload.map((f) => `-put ${sftpQuote(f.abs)} ${sftpQuote(`${sftpBase}/${f.rel}`)}`).join("\n") + "\n";
+    await sftpBatch(session, host, batch);
+    const targets = upload.map((f) => `${displayBase}/${f.rel}`);
+    const stats = await statMany(session, host, targets);
+    upload.forEach((f, i) => {
+      const s = stats[i];
+      const status = !s?.exists ? "failed" : s.size !== f.size ? "size_mismatch" : "uploaded";
+      files.push({
+        local_path: f.abs,
+        remote_path: targets[i],
+        status,
+        size: f.size,
+        ...s ? { remote_size: s.size } : {}
+      });
+    });
+  }
+  const durationMs = Math.max(1, Date.now() - startedAt);
+  await session.audit({
+    tool: "ssh_push_dir",
+    host,
+    local_dir: localDir,
+    remote_dir: displayBase,
+    files: upload.length,
+    bytes: total,
+    duration_ms: durationMs
+  });
+  return {
+    host,
+    local_dir: localDir,
+    remote_dir: displayBase,
+    ...opts.pattern ? { pattern: opts.pattern } : {},
+    files,
+    counts: countByStatus(files),
+    total_bytes: total,
+    duration_ms: durationMs
+  };
+}
+
 // src/ssh/client.ts
 var SshClient = class {
   session;
@@ -24122,11 +24647,8 @@ var SshClient = class {
   stat(host, remotePath) {
     return stat(this.session, host, remotePath);
   }
-  statMany(host, remotePaths) {
-    return statMany(this.session, host, remotePaths);
-  }
-  list(host, remotePath) {
-    return list(this.session, host, remotePath);
+  list(host, remotePath, opts = {}) {
+    return list(this.session, host, remotePath, opts);
   }
   find(host, remotePath, opts = {}) {
     return find(this.session, host, remotePath, opts);
@@ -24134,8 +24656,28 @@ var SshClient = class {
   grep(host, remotePath, pattern, opts = {}) {
     return grep(this.session, host, remotePath, pattern, opts);
   }
-  fetch(host, remotePathOrCandidates, maxBytes, onProgress) {
-    return fetchFile(this.session, host, remotePathOrCandidates, maxBytes, onProgress);
+  fetch(host, remotePathOrCandidates, opts = {}) {
+    return fetchFile(
+      this.session,
+      host,
+      remotePathOrCandidates,
+      opts.maxBytes,
+      opts.onProgress,
+      void 0,
+      opts.destDir
+    );
+  }
+  exec(host, command, opts = {}) {
+    return execRemote(this.session, host, command, opts);
+  }
+  push(host, localPath, remotePath, opts = {}) {
+    return pushFile(this.session, host, localPath, remotePath, opts);
+  }
+  pushDir(host, localDir, remoteDir, opts = {}) {
+    return pushDir(this.session, host, localDir, remoteDir, opts);
+  }
+  hash(host, paths, algorithm = "sha256", timeoutS) {
+    return hashMany(this.session, host, paths, algorithm, timeoutS);
   }
   fetchDeps(host, localPath, opts = {}) {
     return fetchDeps(this.session, host, localPath, opts);
@@ -24150,8 +24692,33 @@ var SshClient = class {
 
 // src/mcp/server.ts
 var SERVER_NAME = "re-ssh-util";
-var SERVER_VERSION = "0.1.0";
+var SERVER_VERSION = "0.2.0";
 var HOST_DESC = "SSH host alias from ~/.ssh/config (optionally user@host). ProxyJump, SSH Agent and key auth come from the local OpenSSH configuration.";
+var MAX_BYTES = external_exports.number().int().positive().optional().describe("Per-file size limit in bytes (default 512 MiB)");
+var SEARCH_DEPTH = external_exports.number().int().min(1).max(10).default(3).describe("Search depth (default 3)");
+var SEARCH_TIMEOUT = external_exports.number().int().min(1).max(300).default(30).describe("Search timeout in seconds (default 30)");
+var DEP_EXTRA_DIRS = external_exports.array(external_exports.string().min(1)).max(16).optional().describe("Additional remote directories to probe for dependencies");
+var DEP_SKIP = external_exports.array(external_exports.string().min(1)).max(64).optional().describe("Dependency names to skip (e.g. libc.so.6 when it is out of scope)");
+var DEP_MAX_DEPTH = external_exports.number().int().min(1).max(3).default(1).describe("Recursion depth: 1 = direct dependencies only (default), up to 3 = transitive closure");
+function progressSender(server, extra, throttleMs = 250) {
+  const progressToken = extra?._meta?.progressToken;
+  if (progressToken === void 0) return void 0;
+  let lastSent = 0;
+  return (progress, message) => {
+    const now = Date.now();
+    if (now - lastSent < throttleMs) return;
+    lastSent = now;
+    server.server.notification({
+      method: "notifications/progress",
+      params: {
+        progressToken,
+        progress,
+        ...message !== void 0 ? { message } : {}
+      }
+    }).catch(() => {
+    });
+  };
+}
 function ok(data) {
   const payload = typeof data === "object" && data !== null ? { ok: true, ...data } : { ok: true, data };
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
@@ -24172,7 +24739,7 @@ function guard(fn) {
   return fn().then(ok, fail);
 }
 function buildServer(storeOpts, clientOpts) {
-  const store = new ArtifactStore(storeOpts?.root ?? defaultDataRoot());
+  const store = new ArtifactStore(storeOpts?.root);
   const client = new SshClient(store, clientOpts);
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
   server.registerTool(
@@ -24197,13 +24764,93 @@ function buildServer(storeOpts, clientOpts) {
   server.registerTool(
     "ssh_list",
     {
-      description: "List the entries of a remote directory (name, type, size, mtime).",
+      description: "List one page of a remote directory (name, type, size, mtime). glob filters entry names, offset/limit select the page; total counts entries after the filter and next_offset is set when more remain.",
       inputSchema: {
         host: external_exports.string().min(1).describe(HOST_DESC),
-        path: external_exports.string().min(1).describe("Absolute remote directory path")
+        path: external_exports.string().min(1).describe("Absolute remote directory path"),
+        glob: external_exports.string().min(1).optional().describe('Glob filter on entry names, e.g. "*.sys"'),
+        offset: external_exports.number().int().min(0).default(0).describe("Index of the first entry to return (default 0)"),
+        limit: external_exports.number().int().min(1).max(2e3).default(200).describe("Page size (default 200)")
       }
     },
-    async ({ host, path: p }) => guard(() => client.list(host, p))
+    async ({ host, path: p, glob, offset, limit }) => guard(() => client.list(host, p, { glob, offset, limit }))
+  );
+  server.registerTool(
+    "ssh_exec",
+    {
+      description: "Run a command on the remote host (login shell on POSIX, PowerShell on Windows; cwd sets the directory) and return exit_code, stdout, stderr and duration_ms. stdout is capped at max_output_bytes and flagged stdout_truncated; a timeout returns the output so far with timed_out=true. Emits progress notifications.",
+      inputSchema: {
+        host: external_exports.string().min(1).describe(HOST_DESC),
+        command: external_exports.string().min(1).describe("Command line for the remote shell (sh on POSIX, PowerShell on Windows)"),
+        cwd: external_exports.string().min(1).optional().describe("Absolute remote directory to run in"),
+        timeout_s: external_exports.number().int().min(1).max(600).default(60).describe("Timeout in seconds (default 60)"),
+        max_output_bytes: external_exports.number().int().min(1024).max(2097152).default(262144).describe("stdout cap in bytes (default 262144); stderr is capped at 64 KiB")
+      }
+    },
+    async ({ host, command, cwd, timeout_s, max_output_bytes }, extra) => {
+      const send = progressSender(server, extra);
+      return guard(
+        () => client.exec(host, command, {
+          cwd,
+          timeoutS: timeout_s,
+          maxOutputBytes: max_output_bytes,
+          ...send ? { onOutput: (chunk, bytes) => send(bytes, excerpt(chunk, 500)) } : {}
+        })
+      );
+    }
+  );
+  server.registerTool(
+    "ssh_push",
+    {
+      description: 'Upload a local file to the remote host over SFTP: create the remote parent directory (mkdir), put the file, then verify the transfer by size or sha256 (verify). overwrite=false skips an existing remote file. A remote_path ending in "/" names a directory and the local base name is appended.',
+      inputSchema: {
+        host: external_exports.string().min(1).describe(HOST_DESC),
+        local_path: external_exports.string().min(1).describe("Absolute local file path"),
+        remote_path: external_exports.string().min(1).describe("Absolute remote file path (C:/x on Windows)"),
+        overwrite: external_exports.boolean().default(true).describe("Replace an existing remote file (default true)"),
+        mkdir: external_exports.boolean().default(true).describe("Create the remote parent directory (default true)"),
+        verify: external_exports.enum(["size", "sha256", "none"]).default("size").describe("Post-upload check (default size)")
+      }
+    },
+    async ({ host, local_path, remote_path, overwrite, mkdir, verify }) => guard(() => client.push(host, local_path, remote_path, { overwrite, mkdir, verify }))
+  );
+  server.registerTool(
+    "ssh_push_dir",
+    {
+      description: "Upload a local directory's files to a remote directory under a file-count and total-byte budget (smallest first; over-budget files are skipped). Parent directories are created, files go in one SFTP batch and every target is stat-ed afterwards: uploaded / size_mismatch / failed.",
+      inputSchema: {
+        host: external_exports.string().min(1).describe(HOST_DESC),
+        local_dir: external_exports.string().min(1).describe("Absolute local directory path"),
+        remote_dir: external_exports.string().min(1).describe("Absolute remote directory path"),
+        pattern: external_exports.string().min(1).optional().describe('Glob filter on file names, e.g. "*.c"'),
+        max_depth: external_exports.number().int().min(1).max(10).default(3).describe("Directory depth (default 3)"),
+        max_files: external_exports.number().int().min(1).max(500).default(50).describe("File-count budget (default 50)"),
+        max_total_bytes: external_exports.number().int().positive().default(268435456).describe("Total-byte budget (default 268435456 = 256 MiB)"),
+        overwrite: external_exports.boolean().default(true).describe("Replace existing remote files (default true)")
+      }
+    },
+    async ({ host, local_dir, remote_dir, pattern, max_depth, max_files, max_total_bytes, overwrite }) => guard(
+      () => client.pushDir(host, local_dir, remote_dir, {
+        pattern,
+        maxDepth: max_depth,
+        maxFiles: max_files,
+        maxTotalBytes: max_total_bytes,
+        overwrite
+      })
+    )
+  );
+  server.registerTool(
+    "ssh_hash",
+    {
+      description: "Checksum up to 100 remote files in one round-trip and return hash + size per file (sha256 by default). Use it to compare remote files against local copies without downloading them. timeout_s (default 120) bounds the round-trip; raise it for multi-gigabyte files.",
+      inputSchema: {
+        host: external_exports.string().min(1).describe(HOST_DESC),
+        paths: external_exports.array(external_exports.string().min(1)).min(1).max(100).describe("Absolute remote file paths"),
+        algorithm: external_exports.enum(["sha256", "sha1", "sha512", "md5"]).default("sha256").describe("Hash algorithm (default sha256)"),
+        timeout_s: external_exports.number().int().min(1).max(600).default(120).describe("Timeout per 100-path chunk in seconds (default 120)")
+      }
+    },
+    async ({ host, paths, algorithm, timeout_s }) => guard(() => client.hash(host, paths, algorithm, timeout_s))
   );
   server.registerTool(
     "ssh_find",
@@ -24213,9 +24860,9 @@ function buildServer(storeOpts, clientOpts) {
         host: external_exports.string().min(1).describe(HOST_DESC),
         path: external_exports.string().min(1).describe("Absolute remote directory to search under"),
         pattern: external_exports.string().optional().describe('Optional glob for find -name, e.g. "*.so" or "libcrypto*"'),
-        max_depth: external_exports.number().int().min(1).max(10).default(3).describe("Search depth (default 3)"),
+        max_depth: SEARCH_DEPTH,
         max_results: external_exports.number().int().min(1).max(1e3).default(50).describe("Result cap (default 50)"),
-        timeout_s: external_exports.number().int().min(1).max(300).default(30).describe("Search timeout in seconds (default 30)")
+        timeout_s: SEARCH_TIMEOUT
       }
     },
     async ({ host, path: p, pattern, max_depth, max_results, timeout_s }) => guard(
@@ -24236,9 +24883,9 @@ function buildServer(storeOpts, clientOpts) {
         path: external_exports.string().min(1).describe("Absolute remote directory to search under"),
         pattern: external_exports.string().min(1).describe("Search pattern (content to find inside files)"),
         regex: external_exports.boolean().default(false).describe("Treat pattern as POSIX extended regex (default literal)"),
-        max_depth: external_exports.number().int().min(1).max(10).default(3).describe("Search depth (default 3)"),
+        max_depth: SEARCH_DEPTH,
         max_results: external_exports.number().int().min(1).max(200).default(50).describe("Result cap (default 50)"),
-        timeout_s: external_exports.number().int().min(1).max(300).default(30).describe("Search timeout in seconds (default 30)")
+        timeout_s: SEARCH_TIMEOUT
       }
     },
     async ({ host, path: p, pattern, regex, max_depth, max_results, timeout_s }) => guard(
@@ -24253,14 +24900,14 @@ function buildServer(storeOpts, clientOpts) {
   server.registerTool(
     "ssh_fetch_deps",
     {
-      description: "Resolve the shared-library dependencies of an already-downloaded local ELF (DT_NEEDED + rpath/$ORIGIN), PE (import table) or Mach-O (LC_LOAD_DYLIB install names) binary and fetch every dependency that exists on the remote host. Derives loader directories from the binary (Linux arch dirs; Windows System32/SysWOW64 by bitness; macOS loader dirs), probes candidates with batched stat calls and reports per-library results. Use this before manually hunting for dependency libraries.",
+      description: "Resolve the shared-library dependencies of an already-downloaded local ELF (DT_NEEDED + rpath/$ORIGIN), PE (import table) or Mach-O (LC_LOAD_DYLIB) binary and fetch every dependency present on the remote host. Loader directories come from the binary (Linux arch dirs, Windows System32/SysWOW64 by bitness, macOS loader dirs); candidates are probed with batched stats and reported per library. Use before hunting for libraries manually.",
       inputSchema: {
         host: external_exports.string().min(1).describe(HOST_DESC),
         local_path: external_exports.string().min(1).describe("Absolute local path of the cached binary (local_path from ssh_fetch)"),
-        extra_dirs: external_exports.array(external_exports.string().min(1)).max(16).optional().describe("Additional remote directories to probe for dependencies"),
-        skip: external_exports.array(external_exports.string().min(1)).max(64).optional().describe("Library names to skip (e.g. libc.so.6 when it is out of scope)"),
-        max_depth: external_exports.number().int().min(1).max(3).default(1).describe("Recursion depth: 1 = direct dependencies only (default), up to 3 = transitive closure"),
-        max_bytes: external_exports.number().int().positive().optional().describe("Per-file size limit in bytes (default 512 MiB)")
+        extra_dirs: DEP_EXTRA_DIRS,
+        skip: DEP_SKIP,
+        max_depth: DEP_MAX_DEPTH,
+        max_bytes: MAX_BYTES
       }
     },
     async ({ host, local_path, extra_dirs, skip, max_depth, max_bytes }) => guard(
@@ -24284,7 +24931,7 @@ function buildServer(storeOpts, clientOpts) {
         max_files: external_exports.number().int().min(1).max(200).default(20).describe("File-count budget (default 20)"),
         max_total_bytes: external_exports.number().int().positive().default(268435456).describe("Total-byte budget (default 268435456 = 256 MiB)"),
         timeout_s: external_exports.number().int().min(1).max(300).default(60).describe("Discovery timeout in seconds (default 60)"),
-        max_bytes: external_exports.number().int().positive().optional().describe("Per-file size limit in bytes (default 512 MiB)")
+        max_bytes: MAX_BYTES
       }
     },
     async ({ host, path: p, pattern, max_depth, max_files, max_total_bytes, timeout_s, max_bytes }) => guard(
@@ -24301,15 +24948,15 @@ function buildServer(storeOpts, clientOpts) {
   server.registerTool(
     "ssh_resolve_symbol",
     {
-      description: "Resolve symbol names imported by an already-downloaded local ELF, PE or Mach-O binary against its dependencies: dependencies are fetched as needed (loader-dir candidates, cache-aware) and their exports (.dynsym, PE export table or Mach-O symtab) are parsed locally. Returns the owning library, its local cache path and the export address (ELF/Mach-O VA or PE RVA) \u2014 use before manually hunting through libraries.",
+      description: "Resolve symbol names imported by a downloaded local ELF, PE or Mach-O binary against its dependencies: dependencies are fetched as needed (cache-aware) and their exports (.dynsym, PE export table, Mach-O symtab) are parsed locally. Returns the owning library, its cache path and the export address (ELF/Mach-O VA or PE RVA).",
       inputSchema: {
         host: external_exports.string().min(1).describe(HOST_DESC),
         local_path: external_exports.string().min(1).describe("Absolute local path of the cached binary (local_path from ssh_fetch)"),
         symbols: external_exports.array(external_exports.string().min(1)).min(1).max(32).describe('Symbol names to resolve, e.g. ["printf", "EVP_DigestSignInit"]'),
-        skip: external_exports.array(external_exports.string().min(1)).max(64).optional().describe("Dependency names to skip (e.g. libc.so.6 when out of scope)"),
-        extra_dirs: external_exports.array(external_exports.string().min(1)).max(16).optional().describe("Additional remote directories to probe for dependencies"),
-        max_depth: external_exports.number().int().min(1).max(3).default(1).describe("Dependency closure depth: 1 = direct dependencies only (default), up to 3 = transitive"),
-        max_bytes: external_exports.number().int().positive().optional().describe("Per-file size limit in bytes (default 512 MiB)")
+        skip: DEP_SKIP,
+        extra_dirs: DEP_EXTRA_DIRS,
+        max_depth: DEP_MAX_DEPTH,
+        max_bytes: MAX_BYTES
       }
     },
     async ({ host, local_path, symbols, skip, extra_dirs, max_depth, max_bytes }) => guard(
@@ -24324,53 +24971,47 @@ function buildServer(storeOpts, clientOpts) {
   server.registerTool(
     "ssh_fetch",
     {
-      description: "Download a remote file over SFTP (resumable), verify it with SHA-256, place it under the workspace src/ directory and return the absolute local path plus provenance and transfer stats. gzip/xz/zstd/bzip2 downloads are auto-decompressed (original kept in cache; local_path then points at the decompressed copy). Pass candidates proactively when the exact location is uncertain: all candidates are probed in one batched stat call per path kind and the first existing file in list order wins. Re-fetching an unchanged file returns cache_hit=true. Supports progress notifications.",
+      description: "Download a remote file over SFTP (resumable, SHA-256 verified) into src/ or src/<dest_dir>/ and return the local path with provenance and transfer stats. gzip/xz/zstd/bzip2 files are auto-decompressed (original kept in cache). Re-fetching an unchanged file returns cache_hit=true. Emits progress notifications.",
       inputSchema: {
         host: external_exports.string().min(1).describe(HOST_DESC),
         path: external_exports.string().min(1).optional().describe("Exact absolute remote file path"),
         candidates: external_exports.array(external_exports.string().min(1)).min(1).max(16).optional().describe(
-          "Ordered candidate absolute paths probed via ssh_stat; the first existing file is fetched. Typical sources: loader dirs (/lib, /lib64, /usr/lib, /usr/lib/<multiarch>, /usr/local/lib), the analyzed binary's own directory, known rpath/$ORIGIN."
+          "Ordered candidate absolute paths probed in one batched stat; the first existing file is fetched. Typical sources: loader dirs (/lib, /lib64, /usr/lib, /usr/lib/<multiarch>, /usr/local/lib), the analyzed binary's own directory, known rpath/$ORIGIN."
         ),
-        max_bytes: external_exports.number().int().positive().optional().describe(`Size limit in bytes (default 536870912 = 512 MiB)`)
+        max_bytes: MAX_BYTES,
+        dest_dir: external_exports.string().min(1).optional().describe(
+          'Subdirectory under src/ to place the file in (created if missing), e.g. "targets" or "pocvm3/C/Windows/System32". Absolute paths and ".." are rejected; the file keeps its remote base name.'
+        )
       }
     },
-    async ({ host, path: path6, candidates, max_bytes }, extra) => {
-      if (!path6 && !candidates) {
+    async ({ host, path: path7, candidates, max_bytes, dest_dir }, extra) => {
+      if (!path7 && !candidates) {
         return fail(
           new SshError("INVALID_INPUT", "Provide either path (exact) or candidates (ordered list)")
         );
       }
-      const paths = [...path6 ? [path6] : [], ...candidates ?? []];
-      const progressToken = extra?._meta?.progressToken;
-      const onProgress = progressToken === void 0 ? void 0 : (bytes, total) => {
-        server.server.notification({
-          method: "notifications/progress",
-          params: {
-            progressToken,
-            progress: bytes,
-            ...total !== null ? { total } : {}
-          }
-        }).catch(() => {
-        });
-      };
-      return guard(() => client.fetch(host, paths, max_bytes, onProgress));
+      const paths = [...path7 ? [path7] : [], ...candidates ?? []];
+      const send = progressSender(server, extra, 0);
+      const onProgress = send ? (bytes, _total) => send(bytes) : void 0;
+      return guard(() => client.fetch(host, paths, { maxBytes: max_bytes, onProgress, destDir: dest_dir }));
     }
   );
   return server;
 }
 async function main() {
-  const server = buildServer();
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  console.error(`[${SERVER_NAME}] ready, cache root: ${defaultDataRoot()}`);
-}
-var isDirectRun = process.argv[1] !== void 0 && fileURLToPath(import.meta.url) === path5.resolve(process.argv[1]);
-if (isDirectRun) {
-  main().catch((err) => {
+  try {
+    const server = buildServer();
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    console.error(`[${SERVER_NAME}] ready, cache root: ${defaultDataRoot()}`);
+  } catch (err) {
     console.error(`[${SERVER_NAME}] fatal:`, err);
     process.exit(1);
-  });
+  }
 }
+var isDirectRun = process.argv[1] !== void 0 && fileURLToPath(import.meta.url) === path6.resolve(process.argv[1]);
+if (isDirectRun) void main();
 export {
+  buildServer,
   main
 };

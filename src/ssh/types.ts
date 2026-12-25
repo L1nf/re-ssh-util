@@ -40,7 +40,20 @@ export interface ListEntry {
 export interface ListResult {
   host: string;
   path: string;
+  /** Entries after the glob filter, before paging. */
+  total: number;
+  offset: number;
   entries: ListEntry[];
+  truncated: boolean;
+  /** Offset of the next page; present only when truncated. */
+  next_offset?: number;
+}
+
+export interface ListOptions {
+  /** Glob applied to entry names, e.g. "*.sys". */
+  glob?: string;
+  offset?: number;
+  limit?: number;
 }
 
 export interface FindOptions {
@@ -86,6 +99,8 @@ export interface FetchResult {
   remote_mtime: number | null;
   fetched_at: string;
   cache_root: string;
+  /** Subdirectory under src/ the artifact was placed in (ssh_fetch dest_dir). */
+  dest_dir?: string;
   resolved_via: 'path' | 'candidates';
   tried?: string[];
   /** Fresh downloads only: wall time, average speed, and whether a partial was resumed. */
@@ -112,12 +127,19 @@ export interface DepFetchEntry {
   remote_path?: string;
   local_path?: string;
   sha256?: string;
-  cache_hit?: boolean;
   /** Candidate remote paths probed (not_found/error). */
   tried?: string[];
   error?: string;
   /** Structured code when status === 'error'. */
   error_code?: SshErrorCode;
+}
+
+/** Options shared by the dependency-closure walkers (fetchDeps, resolveSymbol). */
+export interface DepsOptions {
+  extraDirs?: string[];
+  skip?: string[];
+  maxBytes?: number;
+  maxDepth?: number;
 }
 
 export interface DepsResult {
@@ -188,4 +210,91 @@ export interface ResolveResult {
   symbols: SymbolResolution[];
   searched: DepFetchEntry[];
   counts: Record<string, number>;
+}
+
+export interface ExecOptions {
+  cwd?: string;
+  timeoutS?: number;
+  maxOutputBytes?: number;
+  /** Decoded stdout chunk plus the cumulative byte count. */
+  onOutput?: (chunk: string, bytes: number) => void;
+}
+
+export interface ExecResult {
+  host: string;
+  command: string;
+  shell: 'sh' | 'powershell';
+  cwd?: string;
+  exit_code: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  stdout_truncated: boolean;
+  stderr_truncated: boolean;
+  timed_out: boolean;
+  duration_ms: number;
+}
+
+export type HashAlgorithm = 'sha256' | 'sha1' | 'sha512' | 'md5';
+
+export interface HashEntry {
+  path: string;
+  status: 'hashed' | 'not_found' | 'error';
+  hash: string | null;
+  size: number | null;
+}
+
+export interface HashResult {
+  host: string;
+  algorithm: HashAlgorithm;
+  files: HashEntry[];
+  counts: Record<string, number>;
+}
+
+export type PushVerify = 'size' | 'sha256' | 'none';
+
+export interface PushOptions {
+  overwrite?: boolean;
+  mkdir?: boolean;
+  verify?: PushVerify;
+}
+
+export interface PushResult {
+  host: string;
+  local_path: string;
+  remote_path: string;
+  size: number;
+  sha256?: string;
+  status: 'uploaded' | 'skipped_exists';
+  verify: PushVerify;
+  remote_size: number | null;
+  duration_ms: number;
+  bytes_per_sec: number;
+}
+
+export interface PushDirOptions {
+  pattern?: string;
+  maxDepth?: number;
+  maxFiles?: number;
+  maxTotalBytes?: number;
+  overwrite?: boolean;
+}
+
+export interface PushDirEntry {
+  local_path: string;
+  remote_path: string;
+  status: 'uploaded' | 'size_mismatch' | 'failed' | 'skipped' | 'skipped_exists';
+  size: number;
+  remote_size?: number | null;
+}
+
+export interface PushDirResult {
+  host: string;
+  local_dir: string;
+  remote_dir: string;
+  pattern?: string;
+  files: PushDirEntry[];
+  counts: Record<string, number>;
+  total_bytes: number;
+  duration_ms: number;
 }

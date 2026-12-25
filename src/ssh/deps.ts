@@ -27,7 +27,7 @@ const PE_DIRS: Record<32 | 64, readonly string[]> = {
 const MACHO_DIRS: readonly string[] = ['/usr/lib', '/usr/local/lib', '/opt/homebrew/lib'];
 
 /** Expand @loader_path / @executable_path in an LC_RPATH entry; null when unknown. */
-export function expandLoaderPath(entry: string, originDir: string | null): string | null {
+function expandLoaderPath(entry: string, originDir: string | null): string | null {
   if (!/^@(?:loader_path|executable_path)\/?/.test(entry)) return entry;
   if (!originDir) return null;
   return entry.replace(/^@(?:loader_path|executable_path)\/?/, `${originDir}/`);

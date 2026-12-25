@@ -4,11 +4,12 @@ import type { ArtifactStore } from '../cache/store.js';
 import { SshError, assertHost, excerpt } from '../util/errors.js';
 import { normalizeRemotePath, type RemotePath } from '../util/paths.js';
 import { run, type RunResult } from '../util/run.js';
+import { KeyedSemaphores } from '../util/semaphore.js';
 import type { ProbeResult, SshClientOptions } from './types.js';
 import { psCommand } from './windows.js';
 
-export const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
-export const DEFAULT_FETCH_TIMEOUT_MS = 110_000;
+const DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
+const DEFAULT_FETCH_TIMEOUT_MS = 110_000;
 
 export function envInt(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -29,8 +30,10 @@ export class SshSession {
   readonly connectTimeoutS: number;
   readonly fetchTimeoutMs: number;
   readonly defaultMaxBytes: number;
+  readonly sftpParallel: number;
   readonly baseArgs: string[];
-  readonly #osCache = new Map<string, 'posix' | 'windows'>();
+  readonly #osCache = new Map<string, Promise<'posix' | 'windows'>>();
+  readonly #sftpLocks: KeyedSemaphores;
 
   constructor(
     readonly store: ArtifactStore,
@@ -44,6 +47,10 @@ export class SshSession {
       opts.fetchTimeoutMs ?? envInt('RE_SSH_UTIL_FETCH_TIMEOUT_MS', DEFAULT_FETCH_TIMEOUT_MS, 1000, 24 * 3600 * 1000);
     this.defaultMaxBytes =
       opts.defaultMaxBytes ?? envInt('RE_SSH_UTIL_MAX_BYTES', DEFAULT_MAX_BYTES, 1, 2 ** 40);
+    // sftp transfers to one host share a single multiplexed connection;
+    // running them one at a time keeps OpenSSH channel handling predictable.
+    this.sftpParallel = envInt('RE_SSH_UTIL_MAX_PARALLEL', 1, 1, 8);
+    this.#sftpLocks = new KeyedSemaphores(this.sftpParallel);
     this.baseArgs = [
       '-o',
       'BatchMode=yes',
@@ -52,13 +59,12 @@ export class SshSession {
       '-o',
       'StrictHostKeyChecking=accept-new',
     ];
-    // Multiplex every ssh/sftp call onto one persistent connection per host.
-    // Without it, parallel candidate probing hits sshd MaxStartups throttling.
-    // ControlPath must stay under the OS sun_path limit (104 bytes on macOS).
+    // Multiplex every ssh/sftp call onto one persistent connection per host;
+    // without it, parallel candidate probing hits sshd MaxStartups throttling.
+    // ControlPath must stay under sun_path (104 bytes on macOS): a long data
+    // root skips multiplexing instead of writing sockets outside the data root.
     if (process.env.RE_SSH_UTIL_NO_CONTROL !== '1') {
       const controlDir = this.store.socketsDir;
-      // A long data root can push the socket path past sun_path; skip
-      // multiplexing instead of writing sockets outside the data root.
       if (controlDir.length + 48 <= 100) {
         try {
           fsSync.mkdirSync(controlDir, { recursive: true });
@@ -81,10 +87,36 @@ export class SshSession {
     return (this.connectTimeoutS + 15) * 1000;
   }
 
+  /** Serialize sftp transfers per host (RE_SSH_UTIL_MAX_PARALLEL, default 1). */
+  withSftp<T>(host: string, fn: () => Promise<T>): Promise<T> {
+    return this.#sftpLocks.get(host).run(fn);
+  }
+
+  execEnabled(): boolean {
+    return process.env.RE_SSH_UTIL_NO_EXEC !== '1';
+  }
+
+  pushEnabled(): boolean {
+    return process.env.RE_SSH_UTIL_NO_PUSH !== '1';
+  }
+
+  audit(entry: Record<string, unknown>): Promise<void> {
+    return this.store.appendAudit(entry);
+  }
+
   /** Per-host remote OS: windows remotes run PowerShell instead of POSIX sh. */
   async detectOs(host: string): Promise<'posix' | 'windows'> {
-    const cached = this.#osCache.get(host);
-    if (cached) return cached;
+    // Cache the promise, not the result: a caller resolving many paths at once
+    // would otherwise start one probe per path before the first one settles.
+    let probe = this.#osCache.get(host);
+    if (!probe) {
+      probe = this.probeOs(host);
+      this.#osCache.set(host, probe);
+    }
+    return probe;
+  }
+
+  private async probeOs(host: string): Promise<'posix' | 'windows'> {
     // `uname -s` exists on every POSIX remote. On Windows OpenSSH it fails
     // (cmd has no uname), and `ver` runs via ||; PS-core default shells also
     // lack uname, so fall through to an explicit PowerShell probe.
@@ -102,7 +134,6 @@ export class SshSession {
       );
       os = echo.code === 0 && echo.stdout.includes('__ARRE_WIN__') ? 'windows' : 'posix';
     }
-    this.#osCache.set(host, os);
     return os;
   }
 
@@ -153,6 +184,7 @@ export class SshSession {
   }
 
   checkHost(host: string): void {
+    assertHost(host);
     const list = this.allowedHosts();
     if (list && !list.includes(host)) {
       throw new SshError(
@@ -173,6 +205,21 @@ export class SshSession {
       );
     }
     return res;
+  }
+
+  /** stderr patterns shared by ssh and sftp failures; null when unremarkable. */
+  private stderrFailure(host: string, res: RunResult, context: string): SshError | null {
+    const err = excerpt(res.stderr);
+    if (/no such file or directory|not found/i.test(err)) {
+      return new SshError('REMOTE_NOT_FOUND', `Path not found on ${host} (${context})`, { host, stderr: err });
+    }
+    if (/permission denied/i.test(err)) {
+      return new SshError('PERMISSION_DENIED', `Permission denied on ${host} (${context})`, {
+        host,
+        stderr: err,
+      });
+    }
+    return null;
   }
 
   sshFailure(host: string, res: RunResult, context: string): SshError {
@@ -205,6 +252,8 @@ export class SshSession {
         stderr: err,
       });
     }
+    const mapped = this.stderrFailure(host, res, context);
+    if (mapped) return mapped;
     return new SshError(
       'REMOTE_ERROR',
       `Remote command failed on ${host} (${context}), exit=${res.code}`,
@@ -212,8 +261,18 @@ export class SshSession {
     );
   }
 
+  /** Map an sftp exit: timeout, stderr patterns, else SFTP_ERROR. */
+  sftpFailure(host: string, res: RunResult, context: string): SshError {
+    if (res.timedOut) {
+      return new SshError('TIMEOUT', `sftp ${context} on ${host} timed out`, { host });
+    }
+    return this.stderrFailure(host, res, context) ?? new SshError('SFTP_ERROR', `sftp ${context} failed on ${host}`, {
+      host,
+      stderr: excerpt(res.stderr),
+    });
+  }
+
   async probe(host: string): Promise<ProbeResult> {
-    assertHost(host);
     this.checkHost(host);
     // `echo` works under POSIX sh, cmd.exe and PowerShell alike; `true` is
     // POSIX-only and made Windows remotes look unreachable.
@@ -237,10 +296,12 @@ export class SshSession {
         error: { code: err.code, message: err.message },
       };
     }
-    const sftpRes = await run(this.sftpBin, [...this.baseArgs, '-b', '-', host], {
-      input: 'pwd\n',
-      timeoutMs: this.cmdTimeoutMs(),
-    });
+    const sftpRes = await this.withSftp(host, () =>
+      run(this.sftpBin, [...this.baseArgs, '-b', '-', host], {
+        input: 'pwd\n',
+        timeoutMs: this.cmdTimeoutMs(),
+      }),
+    );
     if (sftpRes.timedOut || sftpRes.code !== 0) {
       return {
         host,

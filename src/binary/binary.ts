@@ -37,7 +37,7 @@ export interface BinarySymbolInfo {
 }
 
 /** Identify the container format from its magic; 'unknown' covers everything else. */
-export async function detectBinaryFormat(filePath: string): Promise<BinaryFormat | 'unknown'> {
+async function detectBinaryFormat(filePath: string): Promise<BinaryFormat | 'unknown'> {
   const fh = await fsPromises.open(filePath, 'r');
   try {
     const head = Buffer.alloc(4);

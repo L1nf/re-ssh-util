@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { mapLimit } from '../util/async.js';
 import { parseBinaryDynamic, parseBinarySymbols, type BinaryDynamicInfo } from '../binary/binary.js';
-import { SshError, assertHost, assertRemotePath } from '../util/errors.js';
+import { SshError, assertLocalPath } from '../util/errors.js';
+import { clampInt } from '../util/numeric.js';
 import { countByStatus, depCandidates, depSearchDirs } from './deps.js';
 import { fetchFile } from './fetch.js';
 import { find, statMany } from './query.js';
@@ -12,6 +13,7 @@ import type {
   DirFetchEntry,
   DirFetchOptions,
   DirFetchResult,
+  DepsOptions,
   ResolveResult,
   StatResult,
   SymbolResolution,
@@ -45,7 +47,6 @@ async function fetchNeeded(
       remote_path: r.remote_path,
       local_path: r.local_path,
       sha256: r.sha256,
-      cache_hit: r.cache_hit,
     };
   } catch (err) {
     if (err instanceof SshError && err.code === 'REMOTE_NOT_FOUND') {
@@ -66,14 +67,14 @@ async function collectDependencies(
   session: SshSession,
   host: string,
   localPath: string,
-  opts: { extraDirs?: string[]; skip?: string[]; maxBytes?: number; maxDepth?: number },
+  opts: DepsOptions,
 ): Promise<{
   root: { info: BinaryDynamicInfo; originDir: string | null; dirs: string[] };
   needed: DepFetchEntry[];
   truncated: boolean;
   maxDepth: number;
 }> {
-  const maxDepth = Math.min(3, Math.max(1, opts.maxDepth ?? 1));
+  const maxDepth = clampInt(opts.maxDepth, 1, 1, 3);
   const maxLibs = 64;
   const skip = new Set(opts.skip ?? []);
   const root = await depContext(session, localPath, opts.extraDirs);
@@ -158,13 +159,10 @@ export async function fetchDeps(
   session: SshSession,
   host: string,
   localPath: string,
-  opts: { extraDirs?: string[]; skip?: string[]; maxBytes?: number; maxDepth?: number } = {},
+  opts: DepsOptions = {},
 ): Promise<DepsResult> {
-  assertHost(host);
   session.checkHost(host);
-  if (typeof localPath !== 'string' || !localPath.startsWith('/')) {
-    throw new SshError('INVALID_INPUT', `local_path must be absolute: ${JSON.stringify(localPath)}`);
-  }
+  assertLocalPath(localPath);
   const { root, needed, truncated, maxDepth } = await collectDependencies(session, host, localPath, opts);
   const counts = countByStatus(needed);
   return {
@@ -193,16 +191,11 @@ export async function fetchDir(
   remotePath: string,
   opts: DirFetchOptions = {},
 ): Promise<DirFetchResult> {
-  assertHost(host);
   session.checkHost(host);
-  assertRemotePath(remotePath);
-  const maxDepth = Math.min(10, Math.max(1, opts.maxDepth ?? 1));
-  const maxFiles = Math.min(200, Math.max(1, opts.maxFiles ?? 20));
-  const maxTotalBytes = Math.min(
-    2 ** 40,
-    Math.max(1, opts.maxTotalBytes ?? 256 * 1024 * 1024),
-  );
-  const timeoutS = Math.min(300, Math.max(1, opts.timeoutS ?? 60));
+  const maxDepth = clampInt(opts.maxDepth, 1, 1, 10);
+  const maxFiles = clampInt(opts.maxFiles, 20, 1, 200);
+  const maxTotalBytes = clampInt(opts.maxTotalBytes, 256 * 1024 * 1024, 1, 2 ** 40);
+  const timeoutS = clampInt(opts.timeoutS, 60, 1, 300);
 
   const found = await find(session, host, remotePath, {
     pattern: opts.pattern,
@@ -257,13 +250,10 @@ export async function resolveSymbol(
   host: string,
   localPath: string,
   symbols: string[],
-  opts: { skip?: string[]; extraDirs?: string[]; maxBytes?: number; maxDepth?: number } = {},
+  opts: DepsOptions = {},
 ): Promise<ResolveResult> {
-  assertHost(host);
   session.checkHost(host);
-  if (typeof localPath !== 'string' || !localPath.startsWith('/')) {
-    throw new SshError('INVALID_INPUT', `local_path must be absolute: ${JSON.stringify(localPath)}`);
-  }
+  assertLocalPath(localPath);
   if (!Array.isArray(symbols) || symbols.length === 0 || symbols.length > 32) {
     throw new SshError('INVALID_INPUT', 'symbols must contain 1..32 names');
   }

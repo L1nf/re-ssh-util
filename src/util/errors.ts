@@ -9,7 +9,11 @@ export type SshErrorCode =
   | 'REMOTE_ERROR'
   | 'PERMISSION_DENIED'
   | 'TOO_LARGE'
-  | 'SFTP_ERROR';
+  | 'SFTP_ERROR'
+  | 'EXEC_DISABLED'
+  | 'PUSH_DISABLED'
+  | 'LOCAL_NOT_FOUND'
+  | 'VERIFY_FAILED';
 
 export class SshError extends Error {
   constructor(
@@ -44,15 +48,10 @@ export function assertHost(host: string): void {
   }
 }
 
-export function assertRemotePath(p: string): void {
-  if (typeof p !== 'string' || !/^(\/|[A-Za-z]:[\\/])/.test(p.replace(/\\/g, '/'))) {
-    throw new SshError(
-      'INVALID_INPUT',
-      `Remote path must be absolute (POSIX /path, Windows C:/x or /C:/x): ${JSON.stringify(p)}`,
-    );
-  }
-  if (/[\0\n\r]/.test(p)) {
-    throw new SshError('INVALID_INPUT', 'Remote path must not contain control characters');
+/** Local paths must be absolute; remote paths are validated by SshSession.remotePath. */
+export function assertLocalPath(p: string, label = 'local_path'): void {
+  if (typeof p !== 'string' || !p.startsWith('/')) {
+    throw new SshError('INVALID_INPUT', `${label} must be absolute: ${JSON.stringify(p)}`);
   }
 }
 

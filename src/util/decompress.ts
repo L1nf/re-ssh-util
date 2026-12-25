@@ -11,7 +11,7 @@ export interface DecompressSpec {
   bin: string;
 }
 
-export const DECOMPRESS_SPECS: readonly DecompressSpec[] = [
+const DECOMPRESS_SPECS: readonly DecompressSpec[] = [
   { magic: Buffer.from([0x1f, 0x8b]), ext: '.gz', bin: 'gzip' },
   { magic: Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]), ext: '.xz', bin: 'xz' },
   { magic: Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), ext: '.zst', bin: 'zstd' },
